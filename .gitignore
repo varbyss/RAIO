@@ -1,0 +1,5 @@
+data/
+yt/
+.taste-skill/
+__pycache__/
+*.pyc
