@@ -63,3 +63,47 @@ def still(video, t, out):
 
 def _safe(s):
     return "".join(c if c.isalnum() or c in "-_." else "_" for c in str(s))
+
+
+# ---------------------------------------------------------------- review proxies (smooth scrubbing and frame steps)
+
+_proxy_lock = __import__("threading").Lock()
+_proxy_busy = set()
+
+
+def proxy_path(version_id):
+    return os.path.join(config.data_dir("proxies"), f"v{version_id}.mp4")
+
+
+def ensure_proxy(version_id, src):
+    """Make (once, in the background) a copy of the cut with a keyframe every 6 frames and no B-frames, so seeking
+    and single-frame steps decode at most 5 frames. The original keeps its long GOP (~2.5 s on SVLAB finals)."""
+    out = proxy_path(version_id)
+    if os.path.exists(out) or not src or not os.path.exists(src):
+        return out if os.path.exists(out) else None
+    with _proxy_lock:
+        if version_id in _proxy_busy:
+            return None
+        _proxy_busy.add(version_id)
+
+    def work():
+        tmp = out + ".part.mp4"
+        try:
+            r = subprocess.run([config.ffmpeg(), "-v", "error", "-y", "-i", src, "-map", "0:v:0", "-map", "0:a?",
+                                "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-g", "6", "-keyint_min", "6",
+                                "-bf", "0", "-pix_fmt", "yuv420p", "-c:a", "copy", "-movflags", "+faststart", tmp],
+                               capture_output=True, text=True, timeout=1800, creationflags=NO_WINDOW)
+            if r.returncode == 0 and os.path.exists(tmp):
+                os.replace(tmp, out)
+        except (OSError, subprocess.SubprocessError):
+            pass
+        finally:
+            if os.path.exists(tmp):
+                try:
+                    os.remove(tmp)
+                except OSError:
+                    pass
+            with _proxy_lock:
+                _proxy_busy.discard(version_id)
+    __import__("threading").Thread(target=work, name=f"proxy-v{version_id}", daemon=True).start()
+    return None

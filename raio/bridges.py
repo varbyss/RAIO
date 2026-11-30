@@ -58,6 +58,8 @@ def brm(action, timeout=35, **params):
     wait = 1.6 - (time.time() - _last_brm_write[0])
     if wait > 0:
         time.sleep(wait)
+    if not port_open(_brm_cfg()[0]):
+        raise BridgeError("BRM", "not running. Start it from RAIO (sidebar Start, or Settings).", 409)
     for attempt in (1, 2):
         url, token = _brm_cfg()
         try:
@@ -76,8 +78,23 @@ def brm(action, timeout=35, **params):
     raise BridgeError("BRM", msg or f"HTTP {status}", 409 if status in (409, 503) else 502)
 
 
+def port_open(url, timeout=0.3):
+    """Is anything listening at url's host:port? Fast: Windows takes ~2 s to refuse a connection to a closed local
+    port, so every probe of a stopped service would otherwise stall the page that asked."""
+    import socket
+    from urllib.parse import urlparse
+    u = urlparse(url)
+    try:
+        with socket.create_connection((u.hostname or "127.0.0.1", u.port or 80), timeout=timeout):
+            return True
+    except OSError:
+        return False
+
+
 def brm_up():
     url, _ = _brm_cfg()
+    if not port_open(url):
+        return False
     try:
         status, payload = _http(f"{url}/api/ping", timeout=2)
         return status == 200 and bool(payload and payload.get("ok"))
@@ -88,7 +105,10 @@ def brm_up():
 # ---------------------------------------------------------------- Sceneboard
 
 def sb(path, method="GET", body=None, timeout=60):
-    url = config.load()["sceneboard"]["url"].rstrip("/") + path
+    base = config.load()["sceneboard"]["url"].rstrip("/")
+    if not port_open(base):
+        raise BridgeError("Sceneboard", "not running. Start it from RAIO (sidebar Start, or Settings).", 409)
+    url = base + path
     try:
         status, payload = _http(url, method, body, timeout=timeout)
     except (urllib.error.URLError, OSError, TimeoutError):
@@ -100,6 +120,8 @@ def sb(path, method="GET", body=None, timeout=60):
 
 
 def sb_up():
+    if not port_open(config.load()["sceneboard"]["url"]):
+        return False
     try:
         status, _ = _http(config.load()["sceneboard"]["url"].rstrip("/") + "/api", timeout=2)
         return status == 200

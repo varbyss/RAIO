@@ -10,6 +10,7 @@ from . import bridges, config, db
 DETACHED = 0x00000008
 NEW_GROUP = 0x00000200
 NO_WINDOW = 0x08000000
+NEW_CONSOLE = 0x00000010
 
 _pids = {}          # name -> pid started by this RAIO run
 _lock = threading.Lock()
@@ -28,7 +29,10 @@ def _defs():
         "sceneboard": {
             "title": "Sceneboard", "up": bridges.sb_up, "url": s.get("url"),
             "cwd": s["folder"], "cmd": list(s["command"]),
-            "flags": NO_WINDOW | NEW_GROUP, "env": {"PORT": str(s.get("port", 6767)), "PYTHONIOENCODING": "utf-8"},
+            # a console of its own, hidden: the yt-dlp runs it starts inherit it instead of each flashing a new window
+            # (with no console at all, every child console app opened a visible window and stole focus)
+            "flags": NEW_CONSOLE | NEW_GROUP, "hidden": True,
+            "env": {"PORT": str(s.get("port", 6767)), "PYTHONIOENCODING": "utf-8"},
             "port": int(s.get("port", 6767)),
             "exists": os.path.exists(os.path.join(s["folder"], "server.py")),
         },
@@ -110,8 +114,13 @@ def start(name, actor="user"):
         fh = open(log_path(name), "a", encoding="utf-8")
         fh.write(f"\n--- started by RAIO {db.now()} ---\n")
         fh.flush()
+        si = None
+        if d.get("hidden"):
+            si = subprocess.STARTUPINFO()
+            si.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+            si.wShowWindow = 0                        # SW_HIDE
         p = subprocess.Popen(d["cmd"], cwd=d["cwd"], env={**os.environ, **d["env"]}, stdout=fh, stderr=subprocess.STDOUT,
-                             stdin=subprocess.DEVNULL, creationflags=d["flags"], close_fds=True)
+                             stdin=subprocess.DEVNULL, creationflags=d["flags"], startupinfo=si, close_fds=True)
         _pids[name] = p.pid
     db.log(actor, "service.start", name, {"pid": p.pid})
     return {"name": name, "up": False, "pid": p.pid}

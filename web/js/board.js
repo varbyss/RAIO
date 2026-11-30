@@ -46,6 +46,11 @@ export async function renderBoard(view, shelf, selId, { nav, setCrumbs }) {
   B.el = el;
   wire();
   window.__boardSelect = (id) => { B.sel = id || null; drawList(); drawDrawer(); };
+  const esc2 = (e) => {
+    if (e.key === 'Escape' && B && B.sel && !/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName) && !document.querySelector('dialog[open]')) location.hash = `#/${B.shelf}`;
+  };
+  document.addEventListener('keydown', esc2);
+  window.addEventListener('hashchange', () => { if (!location.hash.startsWith(`#/${shelf}`)) document.removeEventListener('keydown', esc2); }, { once: false });
   const [cards, meta] = await Promise.all([cached(`/api/sb/cards?shelf=${shelf}`, (fresh) => { B.cards = fresh; drawList(); }), cached('/api/sb/meta').catch(() => ({ settings: {} }))]);
   B.cards = cards; B.meta = meta;
   B.statuses = (meta.settings?.statuses || {})[shelf] || [];

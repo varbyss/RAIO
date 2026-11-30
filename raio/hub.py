@@ -82,10 +82,28 @@ def sb_cards(shelf, fresh=False):
         return hit[1]
     res = bridges.sb(f"/api/cards?shelf={shelf}&full=1&limit=100000")
     cards = res.get("cards", [])
+    threshold = _shorts_threshold()
     for c in cards:
         c.pop("description", None) if len(c.get("description") or "") > 4000 else None
+        # Sceneboard flags a Short only when it was added with a /shorts/ link; its own UI also counts anything up to
+        # its shortsThreshold (75 s) as a Short. Use the same rule everywhere in RAIO (P08 was added as watch?v=).
+        c["isShortsFlag"] = bool(c.get("isShorts"))
+        c["isShorts"] = bool(c.get("isShorts")) or (bool(c.get("duration")) and c["duration"] <= threshold)
     _cards_cache[shelf] = (time.time(), cards)
     return cards
+
+
+_threshold = {"t": 0, "v": 75}
+
+
+def _shorts_threshold():
+    if time.time() - _threshold["t"] > 300:
+        try:
+            _threshold["v"] = int((sb_data().get("settings") or {}).get("shortsThreshold") or 75)
+        except (bridges.BridgeError, ValueError, TypeError):
+            pass
+        _threshold["t"] = time.time()
+    return _threshold["v"]
 
 
 def sb_invalidate():

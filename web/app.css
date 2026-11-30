@@ -75,6 +75,9 @@ a.link:hover { text-decoration: underline; }
 
 .main { display: grid; grid-template-rows: auto minmax(0, 1fr); min-width: 0; min-height: 0; height: 100vh; }
 .topbar { display: flex; align-items: center; gap: var(--gap); padding: 10px var(--pad); border-bottom: 1px solid var(--border); min-height: 56px; }
+.navbtns { display: flex; gap: 4px; }
+.navbtns .icon-btn { width: 30px; height: 30px; border-color: transparent; }
+.navbtns .icon-btn:hover { border-color: var(--control); }
 .crumbs { display: flex; align-items: baseline; gap: 8px; font-size: 15px; min-width: 0; white-space: nowrap; overflow: hidden; flex: 0 1 auto; }
 .crumbs a { color: var(--muted); } .crumbs a:hover { color: var(--text); }
 .crumbs .sep { color: var(--muted); }
@@ -215,7 +218,8 @@ table.list.compact td { height: 34px; }
 
 /* ---------- review list cards (posters) ---------- */
 .posters { display: grid; grid-template-columns: repeat(auto-fill, minmax(124px, 150px)); gap: var(--gap); }
-.poster { display: grid; gap: 8px; }
+.poster { display: grid; gap: 8px; min-width: 0; }
+.poster > div { min-width: 0; overflow: hidden; }   /* long titles must not widen the card past its grid cell */
 .poster .img { aspect-ratio: 9 / 16; background: #0c0c0e center/cover no-repeat; border-radius: 6px; position: relative; }
 .poster .img.land { aspect-ratio: 16 / 9; }
 .poster:hover .img { outline: 1px solid var(--control); }
@@ -292,14 +296,27 @@ tr.drop-below td { box-shadow: inset 0 -1px 0 var(--accent); }
 .clip.lv4 { background: #393941; } .clip.lv5 { background: #42424b; }
 .ticks { position: relative; height: 16px; color: var(--muted); font-size: 11px; }
 .ticks i { position: absolute; top: 0; font-style: normal; transform: translateX(-50%); }
-.pin { position: absolute; top: 3px; height: 18px; min-width: 4px; border-radius: 3px; cursor: pointer; }
-.pin.must { background: var(--negative); } .pin.nice { background: #6b6d74; }
-.pin.done { background: transparent; outline: 1px solid var(--positive); }
-.pin.sel { box-shadow: 0 0 0 2px var(--text); }
-.pin.point { width: 4px; margin-left: -2px; }
-.mark-in { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--warning); }
-.playhead { position: absolute; top: -4px; bottom: -4px; width: 1px; background: var(--accent); pointer-events: none; }
-.playhead::before { content: ""; position: absolute; top: -2px; left: -4px; width: 9px; height: 6px; background: var(--accent); border-radius: 1px; }
+/* note markers: thin, stacked into rows, draggable */
+.lane.notes { pointer-events: none; }
+.mk { position: absolute; height: 8px; border-radius: 4px; pointer-events: auto; cursor: grab; min-width: 8px; }
+.mk.point { width: 8px; margin-left: -4px; border-radius: 50%; }
+.mk.must { background: var(--negative); } .mk.nice { background: #7b7d85; }
+.mk.done { background: transparent; box-shadow: inset 0 0 0 1px var(--positive); }
+.mk.sel { box-shadow: 0 0 0 2px var(--text); z-index: 2; }
+.mk:hover { filter: brightness(1.25); }
+.mk .edge, .clip .edge { position: absolute; top: -3px; bottom: -3px; width: 7px; cursor: ew-resize; }
+.mk .edge.l, .clip .edge.l { left: -3px; } .mk .edge.r, .clip .edge.r { right: -3px; }
+.clip { pointer-events: none; }
+.clip.editable { pointer-events: auto; cursor: grab; }
+.clip.editable .edge { background: rgba(255,255,255,.18); top: 0; bottom: 0; width: 6px; }
+.clip.changed { box-shadow: inset 0 0 0 1px var(--warning); }
+.clip.outside { box-shadow: inset 0 0 0 1px var(--negative); }
+.strip-bar { display: flex; align-items: center; gap: 12px; margin-bottom: 8px; min-height: 30px; }
+.strip-bar .grow { flex: 1; }
+.strip-over { position: absolute; left: 70px; right: 0; top: 16px; bottom: 0; }
+.sep-v { width: 1px; height: 20px; background: var(--border); }
+.proposals { padding: 8px 18px; display: grid; gap: 8px; border-bottom: 1px solid var(--rule); }
+.proposal { display: grid; gap: 4px; }
 .scrub { position: absolute; inset: -6px 0; cursor: col-resize; }
 .no-tl { color: var(--muted); font-size: var(--fs-small); }
 .notes-col { border-left: 1px solid var(--border); display: grid; grid-template-rows: auto minmax(0, 1fr) auto auto; min-height: 0; background: var(--ground); }

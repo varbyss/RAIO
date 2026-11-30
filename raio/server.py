@@ -11,7 +11,7 @@ import traceback
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
-from . import bridges, capture, config, db, hub, projects, review, services, stats
+from . import bridges, capture, config, db, hub, media, projects, review, services, stats
 
 WEB = os.path.join(config.ROOT, "web")
 ROUTES = []
@@ -623,6 +623,10 @@ class Handler(BaseHTTPRequestHandler):
         kind, i = m.group(1), int(m.group(2))
         if kind == "version":
             r = db.one("SELECT media_path p FROM versions WHERE id=?", (i,))
+            if r and r["p"]:
+                proxy = media.ensure_proxy(i, r["p"])          # smooth-scrub copy, made once in the background
+                if proxy:
+                    return self._file(proxy)
         elif kind == "still":
             r = db.one("SELECT still_path p FROM notes WHERE id=?", (i,))
         else:

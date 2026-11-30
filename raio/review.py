@@ -56,7 +56,10 @@ def get_version(vid):
     v["proposals"] = [_proposal(p) for p in db.q("SELECT * FROM proposals WHERE version_id=? ORDER BY id", (vid,))]
     v["brm_jobs"] = db.q("SELECT * FROM brm_links WHERE version_id=?", (vid,))
     v["siblings"] = db.q("SELECT id, n, verdict FROM versions WHERE item_id=? ORDER BY n", (v["item_id"],))
-    v["media_url"] = f"/media/version/{vid}"
+    v["proxy_ready"] = os.path.exists(media.proxy_path(vid))
+    v["media_url"] = f"/media/version/{vid}" + ("?p=1" if v["proxy_ready"] else "")   # new URL once the proxy exists
+    if not v["proxy_ready"]:
+        media.ensure_proxy(vid, v["media_path"])
     return v
 
 
@@ -115,6 +118,7 @@ def submit(project, item, path, timeline=None, render_spec=None, message="", act
                   json.dumps(problems), json.dumps(render_spec, ensure_ascii=False) if render_spec else None,
                   actor, message or "", db.now()))
     db.run("UPDATE items SET state='in_review', updated_at=? WHERE id=?", (db.now(), it["id"]))
+    media.ensure_proxy(vid, media_path)                       # start the smooth-scrub copy right away
     carried = _carry_over(prev, vid, tl, fps) if prev else 0
     db.log(actor, "version.submit", f"{project}/{key} v{n}", {"version": vid, "message": message, "carried": carried,
                                                                "problems": problems})
@@ -229,6 +233,19 @@ def update_note(nid, actor="user", **fields):
         if st == "resolved" and fields.get("in_version"):
             sets.append("resolved_in_version=?")
             args.append(int(fields["in_version"]))
+    if "t0" in fields or "t1" in fields:          # moved or resized on the strip: new times, frames and mapping
+        v = db.one("SELECT duration, fps, timeline_json FROM versions WHERE id=?", (n["version_id"],))
+        fps, dur = v["fps"] or 60, v["duration"] or 0
+        t0 = float(fields["t0"]) if fields.get("t0") is not None else n["t0"]
+        t1 = fields["t1"] if "t1" in fields else n["t1"]
+        t0 = max(0.0, min(t0, dur or t0))
+        t1 = None if t1 in (None, "") else max(t0, min(float(t1), dur or float(t1)))
+        if t1 is not None and t1 - t0 < 1 / fps:
+            t1 = None
+        f0 = int(math.floor(t0 * fps + 0.01))
+        f1 = int(math.floor(t1 * fps + 0.01)) if t1 is not None else None
+        sets += ["t0=?", "t1=?", "frame0=?", "frame1=?", "mapping_json=?"]
+        args += [t0, t1, f0, f1, json.dumps(_mapping(db.loads(v["timeline_json"]), f0, f1))]
     if not sets:
         raise ValueError("nothing to change")
     sets.append("updated_at=?")

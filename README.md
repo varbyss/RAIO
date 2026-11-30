@@ -41,7 +41,13 @@ Tests: `py -m unittest discover -s tests` (runs in a temp folder; never touches 
 ## Review keys
 
 `Space` play/pause · `,` `.` one frame · `←` `→` one second (`Shift` five) · `J` `K` `L` · `I` mark a span start ·
-`N` note (from the mark to here when a mark is set) · `↑` `↓` previous/next note · `Esc` cancel
+`N` note (from the mark to here when a mark is set) · `↑` `↓` previous/next note · `PageUp` `PageDown` previous/next
+cut waiting for review · `E` edit the cut · `Alt+←` back · `?` all keys · `Esc` cancel
+
+On the strip: drag a note to move it, drag its ends to resize it, Shift+drag a point note to stretch it into a span;
+"Start here" / "End here" on a note set its times from the playhead. **Edit cut** trims (drag clip ends) and reorders
+(drag clips) and saves the result as an edit proposal with a ready EDL for Claude. Each version gets a smooth-scrub copy
+(keyframe every 6 frames) made in the background on first open.
 
 ## Docs
 

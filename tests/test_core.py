@@ -158,6 +158,16 @@ class ReviewTests(unittest.TestCase):
         self.assertEqual(review.resolve_version("P99/final_short_9x16/latest"), r2["version"])
         self.assertEqual(review.resolve_version("P99/final_short_9x16/1"), v1)
 
+        # notes can be moved and resized on the strip: frames and source mapping follow
+        mv = review.add_note(r2["version"], 10 / FPS, "move me", still=False)
+        moved = review.update_note(mv["id"], t0=70 / FPS)
+        self.assertEqual((moved["frame0"], moved["mapping"][0]["level"], moved["mapping"][0]["src_frame"]), (70, "L1", 20))
+        span = review.update_note(mv["id"], t1=80 / FPS)
+        self.assertEqual((span["frame0"], span["frame1"]), (70, 80))
+        back = review.update_note(mv["id"], t1=None)
+        self.assertIsNone(back["t1"])
+        review.delete_note(mv["id"])
+
         # proposals
         p = review.add_proposal(r2["version"], [tl2["clips"][1], tl2["clips"][0]])
         self.assertEqual(p["edl"], [[1, 10, 69], [2, 100, 159]])

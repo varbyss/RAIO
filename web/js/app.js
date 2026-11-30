@@ -120,6 +120,9 @@ async function renderHome() {
     if (s.services.brm?.up) { try { brm = await get('/api/brm/status'); jobs = (await cached('/api/brm/jobs')).jobs; } catch { /* BRM went away */ } }
     const vids = sum ? await cached('/api/analytics/videos').catch(() => []) : [];
     const waiting = s.waiting_review, inbox = s.inbox;
+    const sbUp = !!s.services.sceneboard?.up;
+    const daysLeft = Math.max(0, Math.ceil((new Date('2026-12-25T23:59:59') - new Date()) / 864e5) - 1);
+    const SB_OFF = 'Sceneboard is stopped. Press Start in the sidebar to see this.';
     const pend = brm ? (brm.by_status || {}).Pending || 0 : 0;
     const brmLine = !s.services.brm?.up ? 'BRM is not running' : brm?.rendering ? `BRM is rendering ${brm.current_job?.name || ''}` : pend ? `${pend} jobs wait in BRM` : 'BRM is idle';
     const title = waiting.length ? `${waiting.length} ${waiting.length === 1 ? 'cut waits' : 'cuts wait'} for your review` : 'Nothing waits for your review';
@@ -130,12 +133,12 @@ async function renderHome() {
     view.innerHTML = '';
     const el = h(`<div class="page">
       <h1 class="title">${title}</h1>
-      <p class="lede">${brmLine}. ${inbox.length ? `${inbox.length} finished ${inbox.length === 1 ? 'review is' : 'reviews are'} not read by Claude yet.` : 'Claude has read every finished review.'}${sum ? ` ${sum.mission.days_left} days to the monetization deadline (25 Dec).` : ''}</p>
+      <p class="lede">${brmLine}. ${inbox.length ? `${inbox.length} finished ${inbox.length === 1 ? 'review is' : 'reviews are'} not read by Claude yet.` : 'Claude has read every finished review.'} ${daysLeft} days to the monetization deadline (25 Dec).${sbUp ? '' : ' Sceneboard is stopped, so views and ideas are hidden.'}</p>
       <div class="figures">
         <a class="fig" href="#/review"><b>${waiting.length}</b><span>waiting for you</span></a>
         <a class="fig" href="#/review"><b>${inbox.length}</b><span>unread by Claude</span></a>
         <a class="fig" href="#/render"><b>${brm?.rendering ? Math.round((brm.progress?.fraction || 0) * 100) + '%' : pend}</b><span>${brm?.rendering ? 'current render' : 'BRM jobs pending'}</span></a>
-        <div class="fig"><b>${sum ? sum.mission.days_left : '—'}</b><span>days to 25 Dec</span></div>
+        <div class="fig"><b>${daysLeft}</b><span>days to 25 Dec</span></div>
         <a class="fig" href="#/analytics"><b>${sum ? fmt(sum.views_28d_uploads) : '—'}</b><span>public views, uploads of the last 28 days</span></a>
         <a class="fig" href="#/analytics"><b>${sum ? sum.uploads_28d : '—'}</b><span>uploads in 28 days${sum?.last_upload ? `, last ${sum.last_upload}` : ''}</span></a>
         <a class="fig" href="#/analytics"><b>${sum ? fmt(sum.total_views) : '—'}</b><span>public views, all ${sum ? sum.videos : ''} videos</span></a>
@@ -155,12 +158,12 @@ async function renderHome() {
           <h3 class="small muted" style="margin:14px 0 4px">Recently finished</h3>
           <table class="list compact"><tbody>${jobs.filter((j) => j.status === 'Done').slice(-8).reverse().map((j) => `<tr><td><b>${esc(j.project || '')}</b></td><td class="ellipsis" style="max-width:220px">${esc(j.name)}</td><td class="r muted small">${esc(j.last_duration || '')}</td></tr>`).join('') || '<tr><td class="empty">Nothing rendered yet.</td></tr>'}</tbody></table>`}
         </section>
-        <section class="panel span-8 md-12 xl-8"><div class="panel-head"><h2 class="h2">Views of your last ${recent.length} uploads</h2><a href="#/analytics">Analytics</a></div>
+        <section class="panel span-8 md-12 xl-8"><div class="panel-head"><h2 class="h2">${sbUp ? `Views of your last ${recent.length} uploads` : 'Views of your uploads'}</h2><a href="#/analytics">Analytics</a></div>
           <div id="home-bars"></div><p class="small muted" style="margin-top:6px">Public views from Sceneboard's last resync. Blue: uploads since the mission started (25 Nov).</p></section>
         <section class="panel span-4 md-12 xl-4"><div class="panel-head"><h2 class="h2">Fastest recent uploads</h2><a href="#/videos">My videos</a></div>
-          <table class="list compact"><tbody>${(sum?.top_recent || []).map((v) => `<tr class="click" data-href="#/videos/${v.id}"><td class="thumb"><img src="${thumb(v.id)}" alt="" loading="lazy"></td><td><div class="ellipsis" style="max-width:260px">${esc(v.title)}</div><div class="small muted">${esc(v.project || '')} ${v.upload}</div></td><td class="r num"><b>${fmt(v.viewsPerDay)}</b><div class="small muted">/day</div></td></tr>`).join('') || '<tr><td class="empty">No uploads in the last 28 days.</td></tr>'}</tbody></table></section>
+          <table class="list compact"><tbody>${(sum?.top_recent || []).map((v) => `<tr class="click" data-href="#/videos/${v.id}"><td class="thumb"><img src="${thumb(v.id)}" alt="" loading="lazy"></td><td><div class="ellipsis" style="max-width:260px">${esc(v.title)}</div><div class="small muted">${esc(v.project || '')} ${v.upload}</div></td><td class="r num"><b>${fmt(v.viewsPerDay)}</b><div class="small muted">/day</div></td></tr>`).join('') || `<tr><td class="empty">${sbUp ? 'No uploads in the last 28 days.' : SB_OFF}</td></tr>`}</tbody></table></section>
         <section class="panel span-7 md-12 xl-12"><div class="panel-head"><h2 class="h2">Next ideas to build</h2><a href="#/ideas">All ideas</a></div>
-          ${nextIdeas.length ? `<div class="wall">${nextIdeas.map((c) => `<a class="chip" href="#/ideas/${c.id}"><div class="img" style="background-image:url(${thumb(c.id)})"></div><div class="meta"><div class="t">${esc(c.title)}</div><div class="v"><b>${fmt(c.views)}</b><span>${fmt(c.viewsPerDay)}/d</span></div></div></a>`).join('')}</div>` : '<p class="empty">No ideas marked to do or building.</p>'}</section>
+          ${nextIdeas.length ? `<div class="wall">${nextIdeas.map((c) => `<a class="chip" href="#/ideas/${c.id}"><div class="img" style="background-image:url(${thumb(c.id)})"></div><div class="meta"><div class="t">${esc(c.title)}</div><div class="v"><b>${fmt(c.views)}</b><span>${fmt(c.viewsPerDay)}/d</span></div></div></a>`).join('')}</div>` : `<p class="empty">${sbUp ? 'No ideas marked to do or building.' : SB_OFF}</p>`}</section>
         <section class="panel span-5 md-12 xl-4"><div class="panel-head"><h2 class="h2">Latest activity</h2><a href="#/activity">Full log</a></div>
           <table class="list compact"><tbody>${act.map((a) => `<tr><td class="muted small" style="width:90px">${ago(a.at)}</td><td style="width:80px">${esc(ACTOR[a.actor] || a.actor)}</td><td class="ellipsis" style="max-width:420px">${esc(a.action)} <span class="muted">${esc(a.target)}</span></td></tr>`).join('')}</tbody></table></section>
       </div></div>`);
@@ -168,8 +171,8 @@ async function renderHome() {
     wireRows(el);
     const since = '2026-11-25';
     const barsHost = el.querySelector('#home-bars');
-    const drawBars = () => bars(barsHost, recent.map((v) => ({ label: v.upload.slice(5), value: v.views, hl: v.upload >= since,
-      tip: `${esc(v.title)}<br>${v.upload} · <b>${fmt(v.views)}</b> views`, onClick: () => { location.hash = `#/videos/${v.id}`; } })), { height: 220 });
+    const drawBars = () => (!sbUp ? (barsHost.innerHTML = `<p class="empty">${SB_OFF}</p>`) : bars(barsHost, recent.map((v) => ({ label: v.upload.slice(5), value: v.views, hl: v.upload >= since,
+      tip: `${esc(v.title)}<br>${v.upload} · <b>${fmt(v.views)}</b> views`, onClick: () => { location.hash = `#/videos/${v.id}`; } })), { height: 220 }));
     drawBars();
     const ro = new ResizeObserver(() => drawBars()); ro.observe(barsHost);
   };
@@ -326,7 +329,7 @@ async function renderActivity() {
 // ---------------------------------------------------------------- settings
 async function renderSettings() {
   nav('settings'); setCrumbs([['Settings']]);
-  const [cfg, svc] = await Promise.all([get('/api/settings'), get('/api/services?fresh=1')]);
+  const [cfg, svc] = await Promise.all([get('/api/settings'), get('/api/services')]);
   view.innerHTML = '';
   const el = h(`<div class="page"><h1 class="title">Settings</h1><p class="lede">Saved in RAIO's data/config.json. BRM's own settings are on the Render page.</p>
     <div class="grid">
@@ -434,3 +437,10 @@ router();
 refreshShell();
 setInterval(() => { if (!document.hidden) refreshShell(); }, 4000);
 wireSearch();
+document.getElementById('nav-back').onclick = () => history.back();
+document.getElementById('nav-fwd').onclick = () => history.forward();
+document.addEventListener('keydown', (e) => {
+  if (!e.altKey || /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName)) return;
+  if (e.key === 'ArrowLeft' && !location.hash.startsWith('#/v/')) { e.preventDefault(); history.back(); }   // the review screen handles its own
+  if (e.key === 'ArrowRight') { e.preventDefault(); history.forward(); }
+});
