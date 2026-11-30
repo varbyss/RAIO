@@ -23,7 +23,9 @@
     <div id="metrics"></div>
     <div class="row"><button id="save" class="primary" disabled>Save to RAIO</button><button id="reread">Read again</button></div>
     <p id="msg" class="msg"></p>
-    <p class="muted small">Tip: visit Overview, Reach, Engagement and Audience and save each; RAIO merges them per video.</p>
+    <label class="check"><input type="checkbox" id="auto"> Save by itself when a Studio analytics page finishes loading</label>
+    <p class="muted small" id="auto-tip">Just browse Overview, Reach, Engagement and Audience: each one saves by itself (a green note shows bottom right), and RAIO merges them per video.</p>
+    <div id="auto-log"></div>
     <button id="unpair" class="link">Unpair</button>
   </section>
   <script src="popup.js"></script>

@@ -15,6 +15,7 @@ const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<
 
 function show(id) { $('pair').hidden = id !== 'pair'; $('main').hidden = id !== 'main'; }
 
+let retried = false;
 async function read() {
   $('msg').textContent = ''; $('save').disabled = true;
   const [tab] = await new Promise((r) => chrome.tabs.query({ active: true, currentWindow: true }, r));
@@ -29,6 +30,10 @@ async function read() {
     }
     if (!res.ok) { $('page').textContent = res.error; return; }
     data = res.data;
+    // charts still drawing: read once more by itself after a moment, then say which ones are missing
+    const missing = data.cards.filter((c) => c.chartMissing).map((c) => c.title);
+    if (missing.length && !retried) { retried = true; $('page').textContent = 'Charts are still drawing, reading again…'; setTimeout(read, 1500); return; }
+    retried = false;
     const n = Object.keys(data.metrics).length + Object.keys(data.series).length;
     $('page').innerHTML = `<b>${esc(data.title || '')}</b><br>${esc(data.page)}${data.video_id ? ' · ' + data.video_id : ''}${data.range_label ? ' · ' + esc(data.range_label) : ''} · ${data.cards.length} cards`;
     const rows = Object.entries(data.metrics).filter(([, v]) => typeof v === 'number')
@@ -38,6 +43,7 @@ async function read() {
     const ser = Object.entries(data.series).map(([k, v]) => `<tr><td>${esc(k.replace(/_/g, ' '))}</td><td>${v.length} points</td></tr>`);
     $('metrics').innerHTML = n ? `<table>${rows.join('')}${objs.join('')}${ser.join('')}</table>` : '<p class="empty">Nothing readable on this page yet. Wait for the cards to load, then Read again.</p>';
     $('save').disabled = !n;
+    if (missing.length) { $('msg').className = 'msg err'; $('msg').textContent = `Chart not read yet: ${missing.join(', ')}. Scroll it into view, wait a second, then Read again (or Save without it).`; }
   });
 }
 
@@ -46,8 +52,17 @@ async function init() {
   $('conn').textContent = st.paired ? 'paired' : (st.error ? 'not reachable' : 'not paired');
   $('url').value = st.url;
   if (!st.paired) { show('pair'); if (st.error && !/not paired/.test(st.error)) $('pair-msg').textContent = st.error; return; }
-  show('main'); read();
+  show('main'); read(); autoPanel();
 }
+
+async function autoPanel(change) {
+  const r = await bg({ type: 'auto-settings', ...(change !== undefined ? { autoSave: change } : {}) });
+  $('auto').checked = r.autoSave;
+  $('auto-tip').hidden = !r.autoSave;
+  const when = (t) => { const m = Math.round((Date.now() - t) / 60000); return m < 1 ? 'just now' : m < 60 ? `${m} min ago` : `${Math.round(m / 60)} h ago`; };
+  $('auto-log').innerHTML = r.autoSave && r.autoLog.length ? `<span>Saved by itself:</span>${r.autoLog.slice(0, 6).map((x) => `<span><b>${esc(x.title || x.video_id || 'channel')}</b> · ${esc(x.page)} · ${x.metrics} numbers, ${x.series} charts · ${when(x.at)}</span>`).join('')}` : '';
+}
+$('auto').onchange = () => autoPanel($('auto').checked);
 
 $('pair-go').onclick = async () => {
   $('pair-msg').className = 'msg'; $('pair-msg').textContent = 'Pairing…';

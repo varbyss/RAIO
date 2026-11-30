@@ -88,6 +88,17 @@ published.
 The popup shows what it found as a table (metric, value, source layer) before saving, plus "raw" (the JSON kept) so a
 reading can be checked. Nothing is sent until the user clicks **Save** (or **Save all tabs** after visiting each tab).
 
+## Saving by itself (0.2.0)
+
+No click needed. On every Studio analytics, Earn or Content page the content script reads the page every 1.5 s; once
+two reads in a row agree (and charts with axis labels have had 8 s to draw) it sends the result to the background page,
+which saves it to RAIO. It keeps watching that page for 3 minutes and saves again only when more shows up (a chart that
+draws once scrolled into view, another range); a read with less on it than the last save is never sent. The background
+page skips a save identical to one of the last 30 minutes (same video, tab and range), puts a green ✓ on the toolbar
+icon for that tab, and keeps the last 15 automatic saves for the popup. A small note bottom right on the page says what
+was saved, or why not (not paired, RAIO not running), once per page. Public YouTube watch pages are never saved
+automatically. Switch it off in the popup ("Save by itself…"); the Save button still works for a manual save.
+
 ## What RAIO does with a capture
 
 `POST /api/stats/capture` → a `stat_snapshots` row → then, per the Settings switches:

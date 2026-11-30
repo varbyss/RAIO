@@ -25,3 +25,7 @@ td:first-child { color: #8f9096; padding-right: 10px; }
 #metrics { max-height: 300px; overflow: auto; }
 .empty { color: #8f9096; }
 [hidden] { display: none !important; }
+label.check { display: flex; align-items: center; gap: 8px; color: #c9c9cd; font-size: 12.5px; cursor: pointer; }
+label.check input { margin: 0; accent-color: #4a8ad6; }
+#auto-log { font-size: 11.5px; color: #8f9096; display: grid; gap: 3px; max-height: 120px; overflow: auto; }
+#auto-log b { color: #c9c9cd; font-weight: 500; }

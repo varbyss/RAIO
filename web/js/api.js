@@ -77,4 +77,4 @@ export function verdictPill(v) {
   return `<span class="pill ${cls}">${label}</span>`;
 }
 
-export const ACTOR = { user: 'You', claude: 'Claude', cli: 'CLI', raio: 'RAIO', extension: 'Extension' };
+export const ACTOR = { user: 'You', claude: 'Claude', cli: 'CLI', raio: 'RAIO', extension: 'Extension', api: 'Script (old API)' };

@@ -1,8 +1,9 @@
-import { get, post, cached, esc, h, toast, ago, verdictPill, ACTOR } from './api.js';
+import { get, post, cached, forget, esc, h, toast, ago, verdictPill, ACTOR } from './api.js';
 import { renderReview, teardownReview } from './review.js';
 import { renderRender } from './render.js';
 import { renderBoard } from './board.js';
 import { renderAnalytics } from './analytics.js';
+import { renderVideoStats } from './videopage.js';
 import { bars, fmt } from './charts.js';
 
 const view = document.getElementById('view');
@@ -78,6 +79,7 @@ async function buildIndex() {
   searchIndex = [
     ...projects.map((p) => ({ kind: 'Project', text: `${p.id} ${p.name}`, label: `${p.id} · ${p.name}`, href: `#/p/${encodeURIComponent(p.id)}` })),
     ...videos.map((c) => ({ kind: 'My video', text: `${c.title} ${c.id}`, label: c.title, img: thumb(c.id), href: `#/videos/${c.id}` })),
+    ...videos.map((c) => ({ kind: 'Stats', text: `stats ${c.title} ${c.id}`, label: c.title, img: thumb(c.id), href: `#/stats/${c.id}` })),
     ...ideas.map((c) => ({ kind: 'Idea', text: `${c.title} ${c.channel || ''} ${c.id}`, label: c.title, img: thumb(c.id), href: `#/ideas/${c.id}` })),
   ];
 }
@@ -120,7 +122,7 @@ async function renderHome() {
     if (s.services.brm?.up) { try { brm = await get('/api/brm/status'); jobs = (await cached('/api/brm/jobs')).jobs; } catch { /* BRM went away */ } }
     const vids = sum ? await cached('/api/analytics/videos').catch(() => []) : [];
     const waiting = s.waiting_review, inbox = s.inbox;
-    const sbUp = !!s.services.sceneboard?.up;
+    const sbUp = true;                       // the board is built into RAIO now
     const daysLeft = Math.max(0, Math.ceil((new Date('2026-12-25T23:59:59') - new Date()) / 864e5) - 1);
     const SB_OFF = 'Sceneboard is stopped. Press Start in the sidebar to see this.';
     const pend = brm ? (brm.by_status || {}).Pending || 0 : 0;
@@ -159,9 +161,9 @@ async function renderHome() {
           <table class="list compact"><tbody>${jobs.filter((j) => j.status === 'Done').slice(-8).reverse().map((j) => `<tr><td><b>${esc(j.project || '')}</b></td><td class="ellipsis" style="max-width:220px">${esc(j.name)}</td><td class="r muted small">${esc(j.last_duration || '')}</td></tr>`).join('') || '<tr><td class="empty">Nothing rendered yet.</td></tr>'}</tbody></table>`}
         </section>
         <section class="panel span-8 md-12 xl-8"><div class="panel-head"><h2 class="h2">${sbUp ? `Views of your last ${recent.length} uploads` : 'Views of your uploads'}</h2><a href="#/analytics">Analytics</a></div>
-          <div id="home-bars"></div><p class="small muted" style="margin-top:6px">Public views from Sceneboard's last resync. Blue: uploads since the mission started (25 Nov).</p></section>
+          <div id="home-bars"></div><p class="small muted" style="margin-top:6px">Public views from the last resync. Blue: uploads since the mission started (25 Nov).</p></section>
         <section class="panel span-4 md-12 xl-4"><div class="panel-head"><h2 class="h2">Fastest recent uploads</h2><a href="#/videos">My videos</a></div>
-          <table class="list compact"><tbody>${(sum?.top_recent || []).map((v) => `<tr class="click" data-href="#/videos/${v.id}"><td class="thumb"><img src="${thumb(v.id)}" alt="" loading="lazy"></td><td><div class="ellipsis" style="max-width:260px">${esc(v.title)}</div><div class="small muted">${esc(v.project || '')} ${v.upload}</div></td><td class="r num"><b>${fmt(v.viewsPerDay)}</b><div class="small muted">/day</div></td></tr>`).join('') || `<tr><td class="empty">${sbUp ? 'No uploads in the last 28 days.' : SB_OFF}</td></tr>`}</tbody></table></section>
+          <table class="list compact"><tbody>${(sum?.top_recent || []).map((v) => `<tr class="click" data-href="#/stats/${v.id}"><td class="thumb"><img src="${thumb(v.id)}" alt="" loading="lazy"></td><td><div class="ellipsis" style="max-width:260px">${esc(v.title)}</div><div class="small muted">${esc(v.project || '')} ${v.upload}</div></td><td class="r num"><b>${fmt(v.viewsPerDay)}</b><div class="small muted">/day</div></td></tr>`).join('') || `<tr><td class="empty">${sbUp ? 'No uploads in the last 28 days.' : SB_OFF}</td></tr>`}</tbody></table></section>
         <section class="panel span-7 md-12 xl-12"><div class="panel-head"><h2 class="h2">Next ideas to build</h2><a href="#/ideas">All ideas</a></div>
           ${nextIdeas.length ? `<div class="wall">${nextIdeas.map((c) => `<a class="chip" href="#/ideas/${c.id}"><div class="img" style="background-image:url(${thumb(c.id)})"></div><div class="meta"><div class="t">${esc(c.title)}</div><div class="v"><b>${fmt(c.views)}</b><span>${fmt(c.viewsPerDay)}/d</span></div></div></a>`).join('')}</div>` : `<p class="empty">${sbUp ? 'No ideas marked to do or building.' : SB_OFF}</p>`}</section>
         <section class="panel span-5 md-12 xl-4"><div class="panel-head"><h2 class="h2">Latest activity</h2><a href="#/activity">Full log</a></div>
@@ -172,7 +174,7 @@ async function renderHome() {
     const since = '2026-11-25';
     const barsHost = el.querySelector('#home-bars');
     const drawBars = () => (!sbUp ? (barsHost.innerHTML = `<p class="empty">${SB_OFF}</p>`) : bars(barsHost, recent.map((v) => ({ label: v.upload.slice(5), value: v.views, hl: v.upload >= since,
-      tip: `${esc(v.title)}<br>${v.upload} · <b>${fmt(v.views)}</b> views`, onClick: () => { location.hash = `#/videos/${v.id}`; } })), { height: 220 }));
+      tip: `${esc(v.title)}<br>${v.upload} · <b>${fmt(v.views)}</b> views`, onClick: () => { location.hash = `#/stats/${v.id}`; } })), { height: 220 }));
     drawBars();
     const ro = new ResizeObserver(() => drawBars()); ro.observe(barsHost);
   };
@@ -264,7 +266,7 @@ async function renderProject(pid) {
       </section>
       <section class="panel span-4 md-12"><div class="panel-head"><h2 class="h2">On YouTube</h2><a href="#/videos">My videos</a></div>
         ${uploads.length ? `<table class="list compact"><tbody>${uploads.map((v) => `<tr class="click" data-href="#/videos/${v.id}"><td class="thumb"><img src="${thumb(v.id)}" alt="" loading="lazy"></td><td><div class="ellipsis" style="max-width:240px">${esc(v.title)}</div><div class="small muted">${v.upload}</div></td><td class="r num"><b>${fmt(v.views)}</b></td></tr>`).join('')}</tbody></table>`
-          : '<p class="empty">No upload linked to this project yet (Sceneboard link notes starting with the project id are matched).</p>'}
+          : '<p class="empty">No upload linked to this project yet (board link notes starting with the project id are matched).</p>'}
         <h3 class="small muted" style="margin:20px 0 6px">Project notes</h3>
         <textarea id="pnotes" rows="6" placeholder="Anything about this project as a whole">${esc(p.notes_md || '')}</textarea>
         <div class="row" style="margin-top:10px"><button class="btn small" id="savenotes">Save notes</button></div>
@@ -338,7 +340,7 @@ async function renderSettings() {
         <td class="r"><div class="row" style="justify-content:flex-end">${s.up ? `<button class="btn small" data-svc="${s.name}" data-op="restart">Restart</button><button class="btn small bad" data-svc="${s.name}" data-op="stop">Stop</button>` : `<button class="btn small" data-svc="${s.name}" data-op="start">Start</button>`}</div></td></tr>
         ${s.log.length ? `<tr><td colspan="4"><pre class="log">${esc(s.log.join('\n'))}</pre></td></tr>` : ''}`).join('')}
     </tbody></table>
-    <label class="row" style="margin-top:14px"><input type="checkbox" id="autostart" ${cfg.autostart_services ? 'checked' : ''}> Start BRM and Sceneboard when RAIO starts</label></section>
+    <label class="row" style="margin-top:14px"><input type="checkbox" id="autostart" ${cfg.autostart_services ? 'checked' : ''}> Start BRM when RAIO starts</label></section>
     <section class="panel span-6 md-12"><div class="panel-head"><h2 class="h2">Claude Code</h2></div>
       <p class="soft">RAIO's tools are registered in Claude Code as <b>raio</b> (14 tools) and the <b>raio</b> skill is installed.</p>
       <label class="field" style="margin-top:14px">"Send to Claude" prompt ({project} {item} {n} {version})<textarea id="prompt" rows="4">${esc(cfg.claude.prompt_template)}</textarea></label>
@@ -351,16 +353,17 @@ async function renderSettings() {
       <div class="row" style="margin-top:14px"><button class="btn small primary" id="pair">Pair extension</button><b id="pair-code" class="num" style="font-size:26px;letter-spacing:.12em"></b><span class="small muted" id="pair-left"></span></div>
       <table class="list compact" style="margin-top:12px"><tbody>${(cfg.paired_extensions || []).map((e) => `<tr><td class="small">${esc(e.origin)}</td><td class="muted small">${esc((e.at || '').slice(0, 16).replace('T', ' '))}</td><td class="r"><button class="btn small text" data-unpair="${esc(e.origin)}">Unpair</button></td></tr>`).join('') || '<tr><td class="muted small">No extension paired yet.</td></tr>'}</tbody></table></section>
     <section class="panel span-6 md-12"><div class="panel-head"><h2 class="h2">Hourly stats sync</h2></div>
-      <p class="soft">RAIO resyncs your recent uploads from YouTube (through Sceneboard) so Analytics has hour-level history.</p>
+      <p class="soft">RAIO resyncs your recent uploads from YouTube (yt-dlp) so Analytics has hour-level history.</p>
       <div class="fields" style="margin-top:12px"><label class="row small"><input type="checkbox" id="ss-on" ${cfg.stats_sync?.enabled !== false ? 'checked' : ''}> Sync automatically</label>
         <label class="field">Every (minutes)<input type="number" id="ss-every" min="15" value="${esc(cfg.stats_sync?.every_min ?? 60)}"></label>
         <label class="field">Uploads of the last (days)<input type="number" id="ss-days" min="1" value="${esc(cfg.stats_sync?.max_age_days ?? 14)}"></label></div>
       <div class="row" style="margin-top:10px"><button class="btn small" id="ss-save">Save</button></div></section>
+    <section class="panel span-12" id="board-panel"><div class="panel-head"><h2 class="h2">Video board (Ideas and My videos)</h2><span class="small muted">built into RAIO since 30 Nov; replaces the Sceneboard app</span></div><p class="muted">Loading…</p></section>
     <section class="panel span-12"><div class="panel-head"><h2 class="h2">Folders</h2></div><div style="display:grid;gap:14px">
       <label class="field">Project folders (one per line)<textarea id="roots" rows="2">${esc(cfg.project_roots.join('\n'))}</textarea></label>
       <div class="fields" style="grid-template-columns:repeat(auto-fit,minmax(320px,1fr))">
         <label class="field">BRM folder<input type="text" id="brm" value="${esc(cfg.brm.repo)}"></label>
-        <label class="field">Sceneboard folder<input type="text" id="sb" value="${esc(cfg.sceneboard.folder)}"></label>
+        <label class="field">Board downloads folder (videos saved from Ideas / My videos)<input type="text" id="sb" value="${esc(cfg.board?.downloads_dir || 'E:\\Sacred\\ai slop\\video ideas\\downloads')}"></label>
         <label class="field">Obsidian vault<input type="text" id="vault" value="${esc(cfg.obsidian.vault)}"></label></div>
       <label class="row"><input type="checkbox" id="md" ${cfg.write_review_md ? 'checked' : ''}> Write each finished review to the project's review/ folder as Markdown</label>
       <div class="row"><button class="btn small primary" id="save">Save</button></div></div></section>
@@ -376,7 +379,7 @@ async function renderSettings() {
   el.querySelector('#save').onclick = async () => {
     try {
       await post('/api/settings', { project_roots: el.querySelector('#roots').value.split('\n').map((s) => s.trim()).filter(Boolean),
-        brm: { repo: el.querySelector('#brm').value.trim() }, sceneboard: { folder: el.querySelector('#sb').value.trim() },
+        brm: { repo: el.querySelector('#brm').value.trim() }, board: { downloads_dir: el.querySelector('#sb').value.trim() },
         obsidian: { vault: el.querySelector('#vault').value.trim() }, write_review_md: el.querySelector('#md').checked });
       toast('Saved');
     } catch (e) { toast(e.message, true); }
@@ -395,11 +398,126 @@ async function renderSettings() {
     }, 2000);
   };
   el.querySelectorAll('[data-unpair]').forEach((b) => b.onclick = async () => { if (!confirm('Unpair this extension? It will need a new code.')) return; await post('/api/pair/unpair', { origin: b.dataset.unpair }); renderSettings(); });
+  drawBoardPanel(el.querySelector('#board-panel'));
   el.querySelector('#ss-save').onclick = async () => {
     await post('/api/settings', { stats_sync: { enabled: el.querySelector('#ss-on').checked, every_min: Math.max(15, +el.querySelector('#ss-every').value || 60), max_age_days: Math.max(1, +el.querySelector('#ss-days').value || 14) } });
     toast('Saved');
   };
   el.querySelector('#quit').onclick = async () => { if (confirm('Quit the RAIO server? Claude Code starts it again when it needs it.')) { await post('/api/quit'); toast('RAIO server stopped'); } };
+}
+
+// ---------------------------------------------------------------- settings: the built-in video board
+async function drawBoardPanel(box) {
+  const [hl, meta, st] = await Promise.all([get('/api/sb/health').catch((e) => ({ error: e.message })), get('/api/sb/meta'), get('/api/status')]);
+  const set = meta.settings || {};
+  const shelves = [['ideas', 'Ideas'], ['videos', 'My videos']];
+  // the channel most of My videos come from, offered as "Use <name>"
+  const mineCards = await get('/api/sb/cards?shelf=videos').catch(() => []);
+  const tally = {};
+  mineCards.forEach((c) => { if (c.channelId) { tally[c.channelId] = tally[c.channelId] || { n: 0, name: c.channel, id: c.channelId }; tally[c.channelId].n++; } });
+  const guess = Object.values(tally).sort((a, b) => b.n - a.n)[0];
+  const statusRows = (shelf) => (set.statuses?.[shelf] || []).map((x, i) => `<div class="row st-row" data-shelf="${shelf}" data-i="${i}">
+    <input type="color" value="${esc(x.color)}" aria-label="Colour"><input type="text" value="${esc(x.label)}" aria-label="Label" style="flex:1">
+    <span class="small muted num">${esc(x.id)}</span><button class="btn small text" data-up title="Move up">↑</button><button class="btn small text bad-ink" data-rm title="Remove">Remove</button></div>`).join('');
+  box.innerHTML = `<div class="panel-head"><h2 class="h2">Video board (Ideas and My videos)</h2><span class="small muted">built into RAIO since 30 Nov; replaces the Sceneboard app</span></div>
+    ${st.old_sceneboard ? `<p class="warn-ink" style="margin-bottom:12px">The old Sceneboard app is still running (pid ${st.old_sceneboard.pid}), so RAIO can't answer its API on port 6767. <button class="btn small" id="old-sb-stop">Stop it</button></p>` : ''}
+    <div class="grid" style="margin-top:0">
+      <div class="span-6 md-12" style="display:grid;gap:10px;align-content:start">
+        <table class="list compact"><tbody>
+          <tr><td class="muted">yt-dlp</td><td>${hl.ytdlp ? esc(hl.ytdlp) : '<span class="bad-ink">not found (py -m pip install -U yt-dlp)</span>'}</td></tr>
+          <tr><td class="muted">JS runtime / ffmpeg</td><td>${esc(hl.jsRuntime || 'none')} · ffmpeg ${hl.ffmpeg ? 'found' : '<span class="bad-ink">missing</span>'}</td></tr>
+          <tr><td class="muted">Board file</td><td class="small">${esc(hl.store || '')}</td></tr>
+          <tr><td class="muted">Cards</td><td>${meta.counts.ideas} ideas · ${meta.counts.videos} videos · ${meta.links.length} links</td></tr>
+        </tbody></table>
+        <h3 class="small muted" style="margin-top:8px">Your channel</h3>
+        <div class="row" style="flex-wrap:nowrap"><input type="text" id="bd-chan" style="flex:1" placeholder="https://www.youtube.com/@yourchannel" value="${esc(set.myChannel || '')}">
+          ${!set.myChannel && guess ? `<button class="btn small text" id="bd-chan-guess" title="Your uploads on My videos come from this channel">Use ${esc(guess.name)}</button>` : ''}</div>
+        <div class="fields"><label class="field">Look at the newest (per tab)<input type="number" id="bd-latest" min="1" max="50" value="${esc(set.importLatest ?? 5)}"></label></div>
+        <label class="row small"><input type="checkbox" id="bd-auto" ${set.autoImport ? 'checked' : ''}> Add my new uploads to My videos by themselves (checked with the hourly sync; repeats are skipped)</label>
+        <h3 class="small muted" style="margin-top:8px">Fetching</h3>
+        <div class="fields"><label class="field">Short when up to (seconds)<input type="number" id="bd-th" min="10" max="180" value="${esc(set.shortsThreshold ?? 75)}"></label>
+          <label class="field">Fetch timeout per link (s)<input type="number" id="bd-to" min="10" max="180" value="${esc(set.timeoutSec ?? 45)}"></label>
+          <label class="field">Download quality<select id="bd-q">${['best', '720p', 'audio'].map((q) => `<option ${q === (set.quality || 'best') ? 'selected' : ''}>${q}</option>`).join('')}</select></label></div>
+        <label class="row small"><input type="checkbox" id="bd-single" ${set.singleVideoOnly !== false ? 'checked' : ''}> Fetch only the video when a link includes a playlist (off: add every video of the playlist)</label>
+        <h3 class="small muted" style="margin-top:8px">Display</h3>
+        <div class="fields"><label class="field">Wall density<select id="bd-dens">${[['comfortable', 'Comfortable'], ['compact', 'Compact']].map(([v, l]) => `<option value="${v}" ${(set.density || 'comfortable') === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+          <label class="field">Thumbnails<select id="bd-fit">${[['fill', 'Fill the tile'], ['fit', 'Fit (whole frame)']].map(([v, l]) => `<option value="${v}" ${(set.shortsFit || 'fill') === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+          <label class="field">Watch size (%)<input type="number" id="bd-watch" min="50" max="300" step="5" value="${esc(set.watchSize ?? 100)}"></label>
+          <label class="field">Thumbnail zoom (%)<input type="number" id="bd-zoom" min="50" max="300" step="5" value="${esc(set.zoomSize ?? 100)}"></label></div>
+        <div class="row small" style="gap:6px 16px;flex-wrap:wrap"><span class="muted">Show on cards:</span>${[['thumbnail', 'Thumbnail'], ['views', 'Views'], ['upload', 'Upload date'], ['channel', 'Channel'], ['tags', 'Tags'], ['categories', 'Categories'], ['description', 'Description']]
+          .map(([k, l]) => `<label class="row"><input type="checkbox" data-vf="${k}" ${(set.visibleFields || {})[k] !== false ? 'checked' : ''}> ${l}</label>`).join('')}</div>
+        <label class="row small"><input type="checkbox" id="bd-desc" ${set.autoExpandDesc ? 'checked' : ''}> Open descriptions automatically</label>
+        <label class="row small"><input type="checkbox" id="bd-hl" ${set.hideLinked !== false ? 'checked' : ''}> Hide already-linked cards in the link picker</label>
+        <div class="row"><button class="btn small primary" id="bd-save-gen">Save board settings</button></div>
+        <h3 class="small muted" style="margin-top:8px">Backups</h3>
+        <div class="row"><button class="btn small" id="bd-exp">Download full backup (JSON)</button><button class="btn small" id="bd-imp">Import a backup…</button><input type="file" id="bd-file" accept=".json" hidden>
+          <button class="btn small text" id="bd-resb" title="Copy the board from the old Sceneboard data.json again">Re-import from Sceneboard</button></div>
+        <p class="small muted">Every save keeps the previous version and one copy a day (14 days) in RAIO's data/board_backups.</p>
+      </div>
+      <div class="span-6 md-12" style="display:grid;gap:12px;align-content:start">
+        ${shelves.map(([k, l]) => `<div><h3 class="small muted" style="margin-bottom:6px">${l} statuses (the first is where new cards start; linking moves an idea from the first to the last)</h3>
+          <div class="st-list" data-shelf="${k}" style="display:grid;gap:6px">${statusRows(k)}</div>
+          <button class="btn small text" data-add="${k}" style="margin-top:6px">+ Add status</button></div>`).join('')}
+        <div><h3 class="small muted" style="margin-bottom:6px">Your tags</h3><div id="ct-list" style="display:grid;gap:6px">${(set.customTags || []).map((t, i) => `<div class="row ct-row" data-i="${i}"><input type="color" value="${esc(t.color)}" aria-label="Colour"><input type="text" value="${esc(t.name)}" aria-label="Name" style="flex:1"><button class="btn small text bad-ink" data-rm>Remove</button></div>`).join('')}</div>
+          <button class="btn small text" id="ct-add" style="margin-top:6px">+ Add tag</button></div>
+        <div class="row"><button class="btn small primary" id="bd-save-st">Save statuses and tags</button></div>
+      </div>
+    </div>`;
+  const q = (sel) => box.querySelector(sel);
+  const ob = q('#old-sb-stop');
+  if (ob) ob.onclick = async () => { const r = await post('/api/services/old-sceneboard/stop'); toast(r.compat_api ? 'Old Sceneboard stopped; RAIO now answers port 6767' : 'Stopped'); drawBoardPanel(box); };
+  q('#bd-save-gen').onclick = async () => {
+    const visibleFields = Object.fromEntries([...box.querySelectorAll('[data-vf]')].map((c) => [c.dataset.vf, c.checked]));
+    try {
+      await post('/api/sb/settings', { myChannel: q('#bd-chan').value.trim(), importLatest: +q('#bd-latest').value || 5, autoImport: q('#bd-auto').checked,
+        shortsThreshold: +q('#bd-th').value || 75, timeoutSec: Math.max(10, Math.min(180, +q('#bd-to').value || 45)), quality: q('#bd-q').value,
+        singleVideoOnly: q('#bd-single').checked, density: q('#bd-dens').value, shortsFit: q('#bd-fit').value,
+        watchSize: Math.max(50, Math.min(300, +q('#bd-watch').value || 100)), zoomSize: Math.max(50, Math.min(300, +q('#bd-zoom').value || 100)),
+        visibleFields, autoExpandDesc: q('#bd-desc').checked, hideLinked: q('#bd-hl').checked });
+      forget('/api/sb/'); toast('Board settings saved');
+    } catch (e) { toast(e.message, true); }
+  };
+  const gb = q('#bd-chan-guess');
+  if (gb) gb.onclick = () => { q('#bd-chan').value = `https://www.youtube.com/channel/${guess.id}`; gb.remove(); };
+  q('#bd-exp').onclick = async () => {
+    const d = await get('/api/sb/export.json');
+    const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(d, null, 1)], { type: 'application/json' }));
+    a.download = `raio-board-${new Date().toISOString().slice(0, 10)}.json`; a.click();
+  };
+  q('#bd-imp').onclick = () => q('#bd-file').click();
+  q('#bd-file').onchange = async (e) => {
+    const f = e.target.files[0]; if (!f) return;
+    let data; try { data = JSON.parse(await f.text()); } catch { toast('That file is not JSON', true); return; }
+    const src = data.file || data;
+    if (!confirm(`Replace the whole board with ${f.name} (${(src.ideas || []).length} ideas, ${(src.videos || []).length} videos)? The current board is saved first.`)) return;
+    try { const r = await post('/api/sb/import', { data: src }); forget('/api/sb/'); toast(`Imported ${r.ideas} ideas, ${r.videos} videos`); drawBoardPanel(box); } catch (err) { toast(err.message, true); }
+  };
+  q('#bd-resb').onclick = async () => {
+    if (!confirm('Copy the board again from the old Sceneboard data.json? This replaces RAIO\u2019s board (it is saved first). Only useful if you used the old app after the move.')) return;
+    try { const r = await post('/api/sb/import', { from_sceneboard: true }); forget('/api/sb/'); toast(`Re-imported ${r.ideas} ideas, ${r.videos} videos`); drawBoardPanel(box); } catch (err) { toast(err.message, true); }
+  };
+  const readStatuses = () => Object.fromEntries(shelves.map(([k]) => [k, [...box.querySelectorAll(`.st-list[data-shelf="${k}"] .st-row`)].map((r) => {
+    const label = r.querySelector('input[type=text]').value.trim() || 'Status';
+    const id = r.querySelector('.num').textContent.trim() || label.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || `s${Date.now()}`;
+    return { id, label, color: r.querySelector('input[type=color]').value };
+  })]));
+  const readTags = () => [...box.querySelectorAll('#ct-list .ct-row')].map((r, i) => ({ id: r.dataset.id || `t${Date.now().toString(36)}${i}`, name: r.querySelector('input[type=text]').value.trim() || 'tag', color: r.querySelector('input[type=color]').value }));
+  box.querySelectorAll('.ct-row').forEach((r) => { r.dataset.id = (set.customTags || [])[+r.dataset.i]?.id || ''; });
+  box.addEventListener('click', (e) => {
+    const row = e.target.closest('.st-row, .ct-row');
+    if (e.target.matches('[data-rm]') && row) row.remove();
+    if (e.target.matches('[data-up]') && row && row.previousElementSibling) row.parentNode.insertBefore(row, row.previousElementSibling);
+    if (e.target.matches('[data-add]')) {
+      const list = box.querySelector(`.st-list[data-shelf="${e.target.dataset.add}"]`);
+      list.insertAdjacentHTML('beforeend', `<div class="row st-row"><input type="color" value="#64748b" aria-label="Colour"><input type="text" value="New status" aria-label="Label" style="flex:1"><span class="small muted num"></span><button class="btn small text" data-up>↑</button><button class="btn small text bad-ink" data-rm>Remove</button></div>`);
+    }
+    if (e.target.id === 'ct-add') box.querySelector('#ct-list').insertAdjacentHTML('beforeend', `<div class="row ct-row"><input type="color" value="#4a8ad6" aria-label="Colour"><input type="text" value="tag" aria-label="Name" style="flex:1"><button class="btn small text bad-ink" data-rm>Remove</button></div>`);
+  });
+  q('#bd-save-st').onclick = async () => {
+    const statuses = readStatuses();
+    if (shelves.some(([k]) => !statuses[k].length)) { toast('Each shelf needs at least one status', true); return; }
+    try { await post('/api/sb/settings', { statuses, customTags: readTags() }); forget('/api/sb/'); toast('Statuses and tags saved'); drawBoardPanel(box); } catch (e) { toast(e.message, true); }
+  };
 }
 
 // ---------------------------------------------------------------- router
@@ -415,6 +533,7 @@ async function router() {
     else if (hash.startsWith('#/review')) await renderReviews();
     else if (hash.startsWith('#/render')) await renderRender(view, { nav, setCrumbs, pageTimer });
     else if ((m = hash.match(/^#\/(ideas|videos)(?:\/([A-Za-z0-9_-]{11}))?/))) await renderBoard(view, m[1], m[2], { nav, setCrumbs });
+    else if ((m = hash.match(/^#\/stats\/([A-Za-z0-9_-]{11})/))) await renderVideoStats(view, m[1], { nav, setCrumbs });
     else if (hash.startsWith('#/analytics')) await renderAnalytics(view, { nav, setCrumbs });
     else if (hash.startsWith('#/activity')) await renderActivity();
     else if (hash.startsWith('#/settings')) await renderSettings();
@@ -437,6 +556,16 @@ router();
 refreshShell();
 setInterval(() => { if (!document.hidden) refreshShell(); }, 4000);
 wireSearch();
+window.addEventListener('unhandledrejection', (e) => {
+  const msg = e.reason?.message || String(e.reason || '');
+  if (/Failed to fetch|NetworkError/.test(msg)) toast('RAIO server did not answer. Is it running? (Start it with RAIO.pyw)', true);
+  else if (msg) toast(msg, true);
+});
+// warm the analytics data in the background so that page opens instantly
+setTimeout(() => {
+  const range = localStorage.getItem('raio.an.range') || '7d';
+  ['/api/analytics/summary', '/api/analytics/videos', `/api/analytics/timeline?range=${range}`].forEach((u) => cached(u).catch(() => {}));
+}, 1200);
 document.getElementById('nav-back').onclick = () => history.back();
 document.getElementById('nav-fwd').onclick = () => history.forward();
 document.addEventListener('keydown', (e) => {

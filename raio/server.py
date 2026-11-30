@@ -11,7 +11,7 @@ import traceback
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
-from . import bridges, capture, config, db, hub, media, projects, review, services, stats
+from . import board, bridges, capture, config, db, hub, media, projects, review, services, stats
 
 WEB = os.path.join(config.ROOT, "web")
 ROUTES = []
@@ -48,7 +48,7 @@ def r_ping(h, m, q, b):
 
 @route("GET", "/api/status")
 def r_status(h, m, q, b):
-    return {"services": services.cached(), "inbox": review.inbox(), "waiting_review": review.waiting_review(),
+    return {"services": services.cached(), "old_sceneboard": services.old_sceneboard(), "inbox": review.inbox(), "waiting_review": review.waiting_review(),
             "projects": db.one("SELECT COUNT(*) n FROM projects WHERE state='active' AND missing=0")["n"],
             "version": config.VERSION}
 
@@ -58,6 +58,13 @@ def r_services(h, m, q, b):
     return services.refresh() if q.get("fresh") else services.cached()
 
 
+@route("POST", "/api/services/old-sceneboard/stop")
+def r_stop_old_sb(h, m, q, b):
+    if actor_of(h) != "user":
+        raise ApiError(403, "only the user stops apps")
+    return services.stop_old_sceneboard("user")
+
+
 @route("POST", "/api/services/ensure")
 def r_ensure(h, m, q, b):
     res = services.ensure(b.get("names"), float(b.get("timeout", 30)), actor_of(h))
@@ -65,7 +72,7 @@ def r_ensure(h, m, q, b):
     return res
 
 
-@route("POST", r"/api/services/(brm|sceneboard)/(start|stop|restart)")
+@route("POST", r"/api/services/(brm)/(start|stop|restart)")
 def r_service(h, m, q, b):
     name, op = m.group(1), m.group(2)
     if op in ("stop", "restart"):
@@ -286,13 +293,6 @@ def r_brm_settings(h, m, q, b):
     return res
 
 
-# ---------------------------------------------------------------- Sceneboard bridge
-
-@route("GET", r"/api/sceneboard/cards/([A-Za-z0-9_-]{11})")
-def r_sb_card(h, m, q, b):
-    return bridges.sb(f"/api/cards/{m.group(1)}")
-
-
 # ---------------------------------------------------------------- BRM: every action through one route
 
 @route("POST", r"/api/brm/call/([a-z_]+)")
@@ -305,45 +305,53 @@ def r_blends(h, m, q, b):
     return hub.projects_with_blends(m.group(1))
 
 
-# ---------------------------------------------------------------- Sceneboard boards
+# ---------------------------------------------------------------- the video board (built in; was Sceneboard)
 
 @route("GET", r"/api/sb/cards")
 def r_sb_cards(h, m, q, b):
     shelf = q.get("shelf", "ideas")
     if shelf not in ("ideas", "videos"):
         raise ApiError(400, "shelf must be ideas or videos")
-    return hub.sb_cards(shelf, fresh=bool(q.get("fresh")))
+    return hub.sb_cards(shelf)
 
 
 @route("GET", r"/api/sb/meta")
 def r_sb_meta(h, m, q, b):
-    d = hub.sb_data()
+    d = board.load()
     return {"settings": d.get("settings", {}), "links": d.get("links", []), "updatedAt": d.get("updatedAt"),
-            "counts": {"ideas": len(d["ideas"]), "videos": len(d["videos"])}}
+            "counts": {"ideas": len(d["ideas"]), "videos": len(d["videos"])}, "compare": d.get("compare", [])}
 
 
-@route("GET", r"/api/sb/card/([A-Za-z0-9_-]{11})")
+@route("GET", r"/api/sb/card/([A-Za-z0-9_-]{6,})")
 def r_sb_card(h, m, q, b):
-    return bridges.sb(f"/api/cards/{m.group(1)}")
+    return board.get_card(m.group(1))
 
 
-@route("POST", r"/api/sb/card/([A-Za-z0-9_-]{11})/edit")
+@route("POST", r"/api/sb/card/([A-Za-z0-9_-]{6,})/edit")
 def r_sb_edit(h, m, q, b):
     return hub.sb_edit(m.group(1), b, actor_of(h))
 
 
-@route("POST", r"/api/sb/card/([A-Za-z0-9_-]{11})/resync")
-def r_sb_resync(h, m, q, b):
-    res = bridges.sb(f"/api/cards/{m.group(1)}/resync", "POST", {}, timeout=180)
-    hub.sb_invalidate()
-    db.log(actor_of(h), "sceneboard.resync", m.group(1))
+@route("POST", r"/api/sb/card/([A-Za-z0-9_-]{6,})/delete")
+def r_sb_delete(h, m, q, b):
+    if actor_of(h) != "user":
+        raise ApiError(403, "only the user deletes cards")
+    res = board.delete_card(m.group(1))
+    db.log("user", "board.delete", m.group(1))
     return res
 
 
-@route("POST", r"/api/sb/card/([A-Za-z0-9_-]{11})/media")
+@route("POST", r"/api/sb/card/([A-Za-z0-9_-]{6,})/resync")
+def r_sb_resync(h, m, q, b):
+    res = board.resync(m.group(1))
+    db.log(actor_of(h), "board.resync", m.group(1))
+    return res
+
+
+@route("POST", r"/api/sb/card/([A-Za-z0-9_-]{6,})/media")
 def r_sb_media(h, m, q, b):
-    res = bridges.sb(f"/api/cards/{m.group(1)}/media", "POST", b or {}, timeout=900)
-    db.log(actor_of(h), "sceneboard.media", m.group(1), b)
+    res = board.media(m.group(1), b.get("thumbnail", True), b.get("video", True), b.get("quality"))
+    db.log(actor_of(h), "board.media", m.group(1), b)
     return res
 
 
@@ -355,6 +363,15 @@ def r_sb_add(h, m, q, b):
     return hub.sb_add(b.get("shelf", "ideas"), urls, actor_of(h), b.get("note", ""), b.get("status"))
 
 
+@route("POST", r"/api/sb/retry-partial")
+def r_sb_retry(h, m, q, b):
+    shelf = b.get("shelf", "ideas")
+    cards = [c for c in board.load()[shelf] if c.get("partial")]
+    if not cards:
+        return {"task": None, "count": 0}
+    return {**hub.sb_add(shelf, [c.get("url") or c["id"] for c in cards], actor_of(h)), "count": len(cards)}
+
+
 @route("POST", r"/api/sb/resync")
 def r_sb_resync_many(h, m, q, b):
     return hub.sb_resync_many(b.get("ids") or [], actor_of(h))
@@ -362,23 +379,65 @@ def r_sb_resync_many(h, m, q, b):
 
 @route("POST", r"/api/sb/channel")
 def r_sb_channel(h, m, q, b):
-    return bridges.sb("/api/channel", "POST", {"url": b.get("url", "")}, timeout=300)
+    return board.list_channel(b.get("url", ""))
 
 
 @route("POST", r"/api/sb/links")
 def r_sb_link(h, m, q, b):
-    res = bridges.sb("/api/links", "POST", b)
-    hub.sb_invalidate()
-    db.log(actor_of(h), "sceneboard.link", f"{b.get('ideaId')}→{b.get('videoId')}")
+    res = board.link(b.get("ideaId"), b.get("videoId"), str(b.get("note") or ""), bool(b.get("replace")))
+    db.log(actor_of(h), "board.link", f"{b.get('ideaId')}→{b.get('videoId')}")
     return res
 
 
 @route("DELETE", r"/api/sb/links")
 def r_sb_unlink(h, m, q, b):
-    from urllib.parse import urlencode
-    res = bridges.sb("/api/links?" + urlencode({"ideaId": q.get("ideaId", ""), "videoId": q.get("videoId", "")}), "DELETE")
-    hub.sb_invalidate()
-    db.log(actor_of(h), "sceneboard.unlink", f"{q.get('ideaId')}→{q.get('videoId')}")
+    res = board.unlink(q.get("ideaId", ""), q.get("videoId", ""))
+    db.log(actor_of(h), "board.unlink", f"{q.get('ideaId')}→{q.get('videoId')}")
+    return res
+
+
+@route("POST", r"/api/sb/channel-import")
+def r_sb_channel_import(h, m, q, b):
+    res = board.import_my_channel(b.get("limit"), b.get("url"))
+    db.log(actor_of(h), "board.channel_import", res.get("channel") or "", {"added": len(res["added"]), "already": res["already"],
+                                                                         "on_ideas": len(res["on_ideas"]), "failed": len(res["failed"])})
+    return res
+
+
+@route("POST", r"/api/sb/settings")
+def r_sb_settings(h, m, q, b):
+    if actor_of(h) != "user":
+        raise ApiError(403, "only the user changes board settings")
+    res = board.set_settings(b)
+    db.log("user", "board.settings", "", {"keys": list(b)})
+    return res
+
+
+@route("GET", r"/api/sb/health")
+def r_sb_health(h, m, q, b):
+    from . import compat
+    return {**board.health(), "compat_api": compat.running()}
+
+
+@route("GET", r"/api/sb/export.txt")
+def r_sb_export_txt(h, m, q, b):
+    return {"text": board.export_stats_txt(q.get("shelf"))}
+
+
+@route("GET", r"/api/sb/export.json")
+def r_sb_export_json(h, m, q, b):
+    return board.load()
+
+
+@route("POST", r"/api/sb/import")
+def r_sb_import(h, m, q, b):
+    if actor_of(h) != "user":
+        raise ApiError(403, "only the user imports a board")
+    if b.get("from_sceneboard"):
+        res = board.import_from_sceneboard()
+    else:
+        res = board.import_json(b.get("data"))
+    db.log("user", "board.import", "", res)
     return res
 
 
@@ -387,6 +446,11 @@ def r_sb_unlink(h, m, q, b):
 @route("GET", "/api/analytics/videos")
 def r_an_videos(h, m, q, b):
     return hub.analytics_videos()
+
+
+@route("GET", r"/api/analytics/video/([A-Za-z0-9_-]{6,})")
+def r_an_video(h, m, q, b):
+    return hub.analytics_video(m.group(1))
 
 
 @route("GET", "/api/analytics/summary")
@@ -583,6 +647,8 @@ class Handler(BaseHTTPRequestHandler):
                     return self._json_err(e.status, str(e))
                 except bridges.BridgeError as e:
                     return self._json_err(e.status, str(e))
+                except board.BoardError as e:
+                    return self._json_err(e.status, str(e))
                 except review.Conflict as e:
                     return self._json_err(409, str(e))
                 except PermissionError as e:
@@ -601,17 +667,14 @@ class Handler(BaseHTTPRequestHandler):
     def _media(self, path):
         if not (self._cookie_ok() or self._token_ok()):
             return self._json_err(401, "no session")
-        sm = re.match(r"^/media/sb/(thumb|video)/([A-Za-z0-9_-]{11})$", path)
+        sm = re.match(r"^/media/sb/(thumb|video)/([A-Za-z0-9_-]{6,})$", path)
         if sm:
             if sm.group(1) == "thumb":
-                data, ctype = hub.sb_thumb(sm.group(2))
-                if not data:
+                tp = hub.sb_thumb(sm.group(2))
+                if not tp:
                     return self._json_err(404, "no thumbnail")
-                return self._send(200, data, ctype, {"Cache-Control": "private, max-age=86400"})
-            try:
-                vp = hub.sb_video_path(sm.group(2))
-            except bridges.BridgeError as e:
-                return self._json_err(e.status, str(e))
+                return self._file(tp)
+            vp = hub.sb_video_path(sm.group(2))
             return self._file(vp) if vp else self._json_err(404, "not downloaded")
         pm = re.match(r"^/media/poster/(\d+)$", path)
         if pm:
@@ -718,6 +781,10 @@ def serve():
     db.init()
     projects.scan()
     srv = make_server()
+    board.init()                                   # first run: import Sceneboard's board into RAIO
+    from . import compat
+    if not compat.start():
+        db.log("raio", "board.compat_port_busy", "127.0.0.1:6767", {"hint": "the old Sceneboard app still runs; stop it"})
     services.start_watcher()
     stats.start_scheduler()
     db.log("raio", "server.start", f"127.0.0.1:{config.load()['port']}")

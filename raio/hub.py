@@ -1,4 +1,4 @@
-"""RAIO as the one front for BRM and Sceneboard: BRM pass-through, Sceneboard boards, analytics, background tasks."""
+"""BRM pass-through, the video board helpers (built in; was Sceneboard), analytics, background tasks."""
 import json
 import math
 import os
@@ -10,7 +10,7 @@ import uuid
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 
-from . import bridges, config, db
+from . import board, bridges, config, db
 
 # ---------------------------------------------------------------- background tasks (in memory)
 
@@ -70,134 +70,97 @@ def brm_call(action, params, actor):
     return res
 
 
-# ---------------------------------------------------------------- Sceneboard
+# ---------------------------------------------------------------- the video board (built in; was Sceneboard)
+# These keep their old sb_* names so the rest of RAIO is unchanged; they now call raio.board directly.
 
-_sb_lock = threading.Lock()
-_cards_cache = {}          # shelf -> (time, cards)
+def _shorts_threshold(data=None):
+    data = data or board.load()
+    try:
+        return int((data.get("settings") or {}).get("shortsThreshold") or 75)
+    except (TypeError, ValueError):
+        return 75
 
 
 def sb_cards(shelf, fresh=False):
-    hit = _cards_cache.get(shelf)
-    if hit and not fresh and time.time() - hit[0] < 8:
-        return hit[1]
-    res = bridges.sb(f"/api/cards?shelf={shelf}&full=1&limit=100000")
-    cards = res.get("cards", [])
-    threshold = _shorts_threshold()
+    """Cards of one shelf with the computed fields (views/day, like rate, links, media)."""
+    data = board.load()
+    threshold = _shorts_threshold(data)
+    cards = [board.card_view(data, shelf, c) for c in data[shelf]]
     for c in cards:
-        c.pop("description", None) if len(c.get("description") or "") > 4000 else None
-        # Sceneboard flags a Short only when it was added with a /shorts/ link; its own UI also counts anything up to
-        # its shortsThreshold (75 s) as a Short. Use the same rule everywhere in RAIO (P08 was added as watch?v=).
+        if len(c.get("description") or "") > 4000:
+            c.pop("description", None)
+        # Sceneboard flagged a Short only when it was added with a /shorts/ link; RAIO also counts anything up to
+        # shortsThreshold (75 s) as a Short (P08 was added as watch?v=).
         c["isShortsFlag"] = bool(c.get("isShorts"))
         c["isShorts"] = bool(c.get("isShorts")) or (bool(c.get("duration")) and c["duration"] <= threshold)
-    _cards_cache[shelf] = (time.time(), cards)
     return cards
 
 
-_threshold = {"t": 0, "v": 75}
-
-
-def _shorts_threshold():
-    if time.time() - _threshold["t"] > 300:
-        try:
-            _threshold["v"] = int((sb_data().get("settings") or {}).get("shortsThreshold") or 75)
-        except (bridges.BridgeError, ValueError, TypeError):
-            pass
-        _threshold["t"] = time.time()
-    return _threshold["v"]
-
-
 def sb_invalidate():
-    _cards_cache.clear()
+    pass                                   # no cache any more: the board is read from disk each time (fast)
 
 
 def sb_data():
-    res = bridges.sb("/api/data")
-    data = res.get("file") if isinstance(res, dict) else None
-    if not isinstance(data, dict) or not isinstance(data.get("ideas"), list) or not isinstance(data.get("videos"), list):
-        raise bridges.BridgeError("Sceneboard", "GET /api/data did not return the board (no ideas/videos lists)", 502)
-    return data
+    return board.load()
 
 
 def sb_edit(card_id, changes, actor="user"):
-    """Change status / note / hidden / tags on one card through Sceneboard's own save (it merges and backs up)."""
-    allowed = {"status", "note", "hidden", "customTags"}
-    bad = set(changes) - allowed
-    if bad:
-        raise ValueError(f"can't change {', '.join(sorted(bad))} (only {', '.join(sorted(allowed))})")
-    with _sb_lock:
-        data = sb_data()
-        card = next((c for shelf in ("ideas", "videos") for c in data.get(shelf, []) if c.get("id") == card_id), None)
-        if not card:
-            raise KeyError(f"no Sceneboard card {card_id}")
-        card.update(changes)
-        payload = {k: data[k] for k in ("ideas", "videos", "links", "compare", "settings") if k in data}
-        payload["baseUpdatedAt"] = data.get("updatedAt") or 0
-        # guard: never write back a board that lost cards on the way (a whole-file save would delete them)
-        check = sb_data()
-        if len(payload["ideas"]) < len(check["ideas"]) or len(payload["videos"]) < len(check["videos"]):
-            raise bridges.BridgeError("Sceneboard", "the board changed while editing; nothing was saved, try again", 409)
-        bridges.sb("/api/data", "POST", payload)
-    sb_invalidate()
-    db.log(actor, "sceneboard.edit", card_id, changes)
-    return card
+    res = board.edit_card(card_id, changes)
+    db.log(actor, "board.edit", card_id, changes)
+    return res
 
 
 def sb_add(shelf, urls, actor="user", note="", status=None):
-    """Add links to a shelf in the background, three at a time. Returns a task id."""
+    """Add links to a shelf in the background, three at a time. A failed fetch keeps a partial card."""
     urls = [u.strip() for u in urls if u and u.strip()]
     if not urls:
         raise ValueError("no links")
-    route = "/api/ideas" if shelf == "ideas" else "/api/videos"
-    tid = task_start("sceneboard.add", len(urls), f"Adding {len(urls)} to {shelf}")
+    urls = board.expand_links(urls)
+    tid = task_start("board.add", len(urls), f"Adding {len(urls)} to {shelf}")
 
     def one(u):
         try:
-            body = {"url": u}
-            if note:
-                body["note"] = note
-            if status:
-                body["status"] = status
-            r = bridges.sb(route, "POST", body, timeout=180)
-            task_step(tid, {"url": u, "id": (r.get("card") or {}).get("id"), "created": r.get("created")})
-        except bridges.BridgeError as e:
+            r = board.add_card(shelf, u, note, status, keep_partial=True)
+            task_step(tid, {"url": u, "id": r["card"]["id"], "created": r["created"], "partial": r["partial"]},
+                      error=f"{u}: {r['card'].get('fetchError')}" if r["partial"] else None)
+        except board.BoardError as e:
             task_step(tid, error=f"{u}: {e}")
     for u in urls:
         _pool.submit(one, u)
-    db.log(actor, "sceneboard.add", shelf, {"count": len(urls)})
-    _pool.submit(lambda: (time.sleep(1), sb_invalidate()))
+    db.log(actor, "board.add", shelf, {"count": len(urls)})
     return {"task": tid}
 
 
 def sb_resync_many(ids, actor="user"):
-    tid = task_start("sceneboard.resync", len(ids), f"Resyncing {len(ids)} cards")
+    tid = task_start("board.resync", len(ids), f"Resyncing {len(ids)} cards")
 
     def one(i):
         try:
-            bridges.sb(f"/api/cards/{i}/resync", "POST", {}, timeout=180)
+            board.resync(i)
             task_step(tid, i)
-        except bridges.BridgeError as e:
+        except board.BoardError as e:
             task_step(tid, error=f"{i}: {e}")
     for i in ids:
         _pool.submit(one, i)
-    db.log(actor, "sceneboard.resync", "", {"count": len(ids)})
+    db.log(actor, "board.resync", "", {"count": len(ids)})
     return {"task": tid}
 
 
 def sb_thumb(card_id):
-    """(bytes, content type) of a card thumbnail, fetched through Sceneboard (which caches it on disk)."""
-    url = config.load()["sceneboard"]["url"].rstrip("/") + f"/api/cards/{card_id}/thumbnail"
+    """(path, None) of a card's thumbnail, fetched once and kept in data/thumbs."""
     try:
-        with urllib.request.urlopen(url, timeout=15) as r:
-            return r.read(), r.headers.get("Content-Type") or "image/jpeg"
-    except (urllib.error.URLError, OSError, TimeoutError):
-        return None, None
+        _, card = board.find_card(board.load(), card_id)
+        return board.download_thumb(card)
+    except board.BoardError:
+        return None
 
 
 def sb_video_path(card_id):
-    card = bridges.sb(f"/api/cards/{card_id}")
-    card = card.get("card", card)
-    p = (card.get("media") or {}).get("videoPath")
-    return p if p and os.path.isfile(p) else None
+    try:
+        _, card = board.find_card(board.load(), card_id)
+    except board.BoardError:
+        return None
+    return board.video_path(card)
 
 
 # ---------------------------------------------------------------- analytics (Sceneboard statLog + RAIO review data)
@@ -221,17 +184,14 @@ def _upload_ts(c):
     return None
 
 
-def series(card):
-    """[(age_days, views)] from the stat log, plus (0, 0) at upload."""
+def series(card, studio_curve=None):
+    """[(age_days, views)]: (0, 0) at upload, every stat-log point, and the hourly views curve from the latest
+    YouTube Studio capture (the extension), so Same age and Views by age use Studio's history too."""
+    from . import stats
     up = _upload_ts(card)
-    pts = []
-    for e in card.get("statLog") or []:
-        t = _ts(e.get("at"))
-        if t and up and e.get("views") is not None:
-            pts.append((max(0.0, (t - up) / 86400), int(e["views"])))
-    if up and (not pts or pts[0][0] > 0.05):
-        pts.insert(0, (0.0, 0))
-    return sorted(set(pts))
+    if not up:
+        return []
+    return sorted({(round(max(0.0, (t - up) / 86400), 4), v) for t, v in stats.points(card, studio_curve)})
 
 
 def at_age(pts, day, tol=0.5):
@@ -250,16 +210,15 @@ def at_age(pts, day, tol=0.5):
 def analytics_videos():
     cards = sb_cards("videos")
     links = {}
-    try:
-        for l in bridges.sb("/api/links").get("links", []):
-            links[l.get("videoId")] = l
-    except bridges.BridgeError:
-        pass
+    for l in board.load()["links"]:
+        links[l.get("videoId")] = l
     items = {r["youtube_id"]: r for r in db.q("SELECT youtube_id, project_id, key FROM items WHERE youtube_id IS NOT NULL")}
+    from . import capture
+    studio_all = capture.latest_by_video()
     out = []
     now = time.time()
     for c in cards:
-        pts = series(c)
+        pts = series(c, (studio_all.get(c["id"]) or {}).get("series", {}).get("views_over_time"))
         up = _upload_ts(c)
         age = (now - up) / 86400 if up else None
         views = c.get("views") or 0
@@ -278,8 +237,7 @@ def analytics_videos():
             "lastSync": (c.get("statLog") or [{}])[-1].get("at"), "points": len(c.get("statLog") or []),
             "series": pts, "sameAge": {d: at_age(pts, d) for d in (1, 2, 3, 7, 14, 30)},
         })
-    from . import capture
-    studio = capture.latest_by_video()
+    studio = studio_all
     for r in out:
         st = studio.get(r["id"])
         if st:
@@ -311,7 +269,7 @@ def analytics_summary():
     return {
         "studio_channel": ch,
         "mission": {**MISSION, "days_left": days_left,
-                    "note": "Engaged views and YPP Shorts views come from YouTube Studio; the Brave extension (next milestone) captures them. Until then RAIO shows public views from Sceneboard."},
+                    "note": "Engaged views and YPP Shorts views come from YouTube Studio; the Brave extension (next milestone) captures them. Until then RAIO shows public views from the board."},
         "videos": len(vids), "shorts": sum(1 for v in vids if v["isShorts"]), "total_views": total_views,
         "views_28d_uploads": views_28, "uploads_28d": len(recent),
         "mission_uploads": len(mission_videos), "mission_views": sum(v["views"] or 0 for v in mission_videos),
@@ -350,3 +308,40 @@ def poster(version_id):
     except Exception:  # noqa: BLE001
         return None
     return out if os.path.exists(out) else None
+
+
+# ---------------------------------------------------------------- one video, everything known about it
+
+def analytics_video(video_id):
+    """Board card + every Studio number and curve (newest capture of each page wins) + captures history + where the
+    video stands against the channel's other uploads of the same kind at the same age."""
+    from . import capture
+    rows = analytics_videos()
+    row = next((r for r in rows if r["id"] == video_id), None)
+    if not row:
+        raise KeyError(f"no video {video_id} on My videos")
+    card = board.get_card(video_id)["card"]
+    snaps = capture.snapshots(video_id=video_id, limit=500)
+    studio, series, pages = {}, {}, {}
+    for s in reversed(snaps):                         # oldest first, newest wins
+        studio.update(s["metrics"] or {})
+        series.update(s["series"] or {})
+        pages[s["page"]] = s["captured_at"]
+    peers = [r for r in rows if r["isShorts"] == row["isShorts"] and r["id"] != video_id]
+
+    def median(vals):
+        vals = sorted(v for v in vals if v is not None)
+        return vals[len(vals) // 2] if vals else None
+    same_age = {str(d): {"this": row["sameAge"].get(d), "median": median([p["sameAge"].get(d) for p in peers]),
+                         "rank": (sorted([p["sameAge"].get(d) for p in peers if p["sameAge"].get(d) is not None] + [row["sameAge"].get(d)], reverse=True).index(row["sameAge"].get(d)) + 1)
+                         if row["sameAge"].get(d) is not None else None,
+                         "of": sum(1 for p in peers if p["sameAge"].get(d) is not None) + (1 if row["sameAge"].get(d) is not None else 0)}
+                for d in (1, 2, 3, 7, 14, 30)}
+    calendar = []
+    up = _upload_ts(card)
+    if up:
+        calendar = [[round((up + a * 86400) * 1000), v] for a, v in row["series"]]
+    rank_views = sorted([p["views"] or 0 for p in peers] + [row["views"] or 0], reverse=True).index(row["views"] or 0) + 1
+    return {"video": row, "card": card, "studio": studio, "series": series, "pages": pages,
+            "captures": [{"id": s["id"], "page": s["page"], "at": s["captured_at"], "range": s["range_label"]} for s in snaps[:40]],
+            "calendar": calendar, "sameAge": same_age, "rank": {"views": rank_views, "of": len(peers) + 1}}

@@ -1,4 +1,4 @@
-// Ideas and My videos: Sceneboard's two shelves inside RAIO (thumbnail wall or table, detail drawer, every card action).
+// Ideas and My videos: the video board built into RAIO (was the Sceneboard app) (thumbnail wall or table, detail drawer, every card action).
 import { get, post, del, cached, forget, esc, h, toast, ago } from './api.js';
 import { lines, fmt } from './charts.js';
 
@@ -19,8 +19,9 @@ export async function renderBoard(view, shelf, selId, { nav, setCrumbs }) {
   B = { shelf, p: prefs(shelf), sel: selId || null, cards: [], meta: null };
   view.innerHTML = '';
   const el = h(`<div class="page">
-    <div class="spread"><div><h1 class="title" id="b-title">${shelf === 'ideas' ? 'Ideas' : 'My videos'}</h1><p class="lede" id="b-lede">Loading from Sceneboard…</p></div>
-      <div class="row"><button class="btn small" id="b-resync">Resync shown</button><button class="btn small primary" id="b-addbtn">Add links</button></div></div>
+    <div class="spread"><div><h1 class="title" id="b-title">${shelf === 'ideas' ? 'Ideas' : 'My videos'}</h1><p class="lede" id="b-lede">Loading…</p></div>
+      <div class="row"><button class="btn small warn-ink" id="b-retry" hidden>Retry partial</button><button class="btn small" id="b-compare" hidden>Compare</button>
+        ${shelf === 'videos' ? '<button class="btn small" id="b-chancheck" title="Add your newest uploads that are not here yet (Settings → Video board → Your channel)">Check my channel</button>' : ''}<button class="btn small text" id="b-export" title="Stats of this shelf, as text">Export stats</button><button class="btn small" id="b-resync">Resync shown</button><button class="btn small primary" id="b-addbtn">Add links</button></div></div>
     <div class="toolbar">
       <input type="search" id="b-q" placeholder="Search title, channel, tag" value="${esc(B.p.q)}" style="width:min(320px,40vw)" aria-label="Search this shelf">
       <select id="b-status" aria-label="Status"></select>
@@ -41,6 +42,7 @@ export async function renderBoard(view, shelf, selId, { nav, setCrumbs }) {
         <div id="b-chan-res" class="small muted" style="margin-top:8px"></div></details>
       <div class="row" style="justify-content:flex-end"><button class="btn small text" value="cancel">Cancel</button><button class="btn small primary" id="b-add-go" value="ok">Add</button></div>
     </form></dialog>
+    <dialog id="b-cmp" style="width:min(1100px,94vw)"><div style="display:grid;gap:14px"><div class="spread"><h2 class="h2">Compare</h2><div class="row"><button class="btn small text" id="b-cmp-clear">Clear</button><button class="btn small" id="b-cmp-close">Close</button></div></div><div id="b-cmp-body"></div></div></dialog>
   </div>`);
   view.append(el);
   B.el = el;
@@ -70,14 +72,16 @@ function filtered() {
 const statusOf = (c) => B.statuses.find((s) => s.id === c.status);
 
 function drawList() {
+  drawHeader();
   const list = filtered();
   const tot = list.reduce((s, c) => s + (c.views || 0), 0);
   B.el.querySelector('#b-lede').textContent = `${list.length} of ${B.cards.length} cards · ${fmt(tot)} views shown${B.shelf === 'ideas' ? '' : ' · public numbers from the last resync'}`;
   const host = B.el.querySelector('#b-list');
   if (B.p.view === 'wall') {
-    host.innerHTML = list.length ? `<div class="wall">${list.map((c) => { const st = statusOf(c); return `<a class="chip ${c.isShorts ? '' : 'wide'} ${c.id === B.sel ? 'sel' : ''}" href="#/${B.shelf}/${c.id}" title="${esc(c.title)}">
-      <div class="img" style="background-image:url(${thumb(c.id)})">${st ? `<span class="band" style="background:${esc(st.color)}"></span>` : ''}${c.partial ? '<span class="pill bad flag">partial</span>' : (c.links || []).length ? '<span class="pill flag">linked</span>' : ''}</div>
-      <div class="meta"><div class="t">${esc(c.title || c.id)}</div><div class="v"><b>${fmt(c.views)}</b><span>${c.uploadIso ? c.uploadIso.slice(0, 10) : ''}</span></div></div></a>`; }).join('')}</div>`
+    const set = B.meta?.settings || {}, vf = set.visibleFields || {};
+    host.innerHTML = list.length ? `<div class="wall ${set.density === 'compact' ? 'compact' : ''} ${set.shortsFit === 'fit' ? 'fit' : ''}">${list.map((c) => { const st = statusOf(c); return `<a class="chip ${c.isShorts ? '' : 'wide'} ${c.id === B.sel ? 'sel' : ''}" href="#/${B.shelf}/${c.id}" title="${esc(c.title)}">
+      <div class="img" style="background-image:url(${thumb(c.id)})">${st ? `<span class="band" style="background:${esc(st.color)}"></span>` : ''}${c.partial ? '<span class="pill bad flag">partial</span>' : (c.links || []).length ? '<span class="pill flag">linked</span>' : ''}${cmpList().includes(c.id) ? '<span class="pill warn flag" style="left:auto;right:8px">compare</span>' : ''}</div>
+      <div class="meta"><div class="t">${esc(c.title || c.id)}</div>${vf.channel !== false && B.shelf === 'ideas' ? `<div class="small muted ellipsis">${esc(c.channel || '')}</div>` : ''}<div class="v">${vf.views !== false ? `<b>${fmt(c.views)}</b>` : '<span></span>'}<span>${vf.upload !== false && c.uploadIso ? c.uploadIso.slice(0, 10) : ''}</span></div></div></a>`; }).join('')}</div>`
       : '<p class="empty">No card matches.</p>';
   } else {
     host.innerHTML = `<div class="panel"><div class="table-wrap"><table class="list"><thead><tr><th></th><th>Title</th><th>${B.shelf === 'ideas' ? 'Channel' : 'Linked idea'}</th><th>Status</th>
@@ -107,11 +111,13 @@ async function drawDrawer() {
   if (B.sel !== card.id) return;
   card = { ...base, ...card };
   const other = B.shelf === 'ideas' ? 'videos' : 'ideas';
+  const dset = B.meta?.settings || {}, dvf = dset.visibleFields || {};
   const st = statusOf(card);
   const local = card.media?.videoPath;
   dr.innerHTML = `
     <div class="spread" style="margin-bottom:12px"><span class="small muted">${card.id}</span><button class="btn small text" id="d-close" aria-label="Close">Close</button></div>
-    ${local ? `<video class="hero" controls preload="metadata" src="/media/sb/video/${card.id}" poster="${thumb(card.id)}"></video>` : `<img class="hero" src="${thumb(card.id)}" alt="">`}
+    <div id="d-hero">${local ? `<video class="hero" controls preload="metadata" src="/media/sb/video/${card.id}" poster="${thumb(card.id)}" style="max-height:${Math.round(52 * (dset.watchSize || 100) / 100)}vh"></video>` : dvf.thumbnail !== false ? `<img class="hero zoomable" id="d-thumb" src="${thumb(card.id)}" alt="" title="Click to zoom">` : ''}</div>
+    ${card.partial || card.fetchError || card.syncError ? `<p class="small bad-ink" style="margin-top:10px">${card.partial ? 'Partial card: ' : 'Last resync failed: '}${esc(card.fetchError || card.syncError || 'metadata missing')}</p>` : ''}
     <h2 class="h2" style="margin-top:12px">${esc(card.title)}</h2>
     <p class="small muted">${esc(card.channel || '')} · ${card.uploadIso ? card.uploadIso.slice(0, 10) : 'no date'} · ${card.duration ? card.duration + ' s' : ''} ${card.isShorts ? '· Short' : ''}</p>
     <div class="figures" style="grid-template-columns:repeat(4,1fr);margin-top:14px;padding:12px 0">
@@ -122,7 +128,9 @@ async function drawDrawer() {
     <div style="display:grid;gap:12px;margin-top:16px">
       <label class="field">Status<select id="d-status">${B.statuses.map((s) => `<option value="${esc(s.id)}" ${s.id === card.status ? 'selected' : ''}>${esc(s.label)}</option>`).join('')}</select></label>
       <label class="field">${B.shelf === 'ideas' ? 'Blender scene plan' : 'Production note'}<textarea id="d-note" rows="5">${esc(card.note || '')}</textarea></label>
-      <div class="row"><button class="btn small primary" id="d-save">Save</button><button class="btn small" id="d-hide">${card.hidden ? 'Show again' : 'Hide card'}</button></div>
+      ${(B.meta?.settings?.customTags || []).length ? `<div class="field small muted">Your tags<div class="tags" id="d-ctags" style="margin-top:4px">${B.meta.settings.customTags.map((t) => `<button type="button" class="ctag ${(card.customTags || []).includes(t.id) ? 'on' : ''}" data-ct="${esc(t.id)}" style="--c:${esc(t.color)}">${esc(t.name)}</button>`).join('')}</div></div>` : ''}
+      <div class="row"><button class="btn small primary" id="d-save">Save</button><button class="btn small" id="d-hide">${card.hidden ? 'Show again' : 'Hide card'}</button>
+        <button class="btn small" id="d-cmp">${cmpList().includes(card.id) ? 'Remove from compare' : 'Add to compare'}</button><span class="grow"></span><button class="btn small text bad-ink" id="d-del">Delete card</button></div>
     </div>
     <h3 class="small muted" style="margin:20px 0 6px">Linked ${other === 'ideas' ? 'idea' : 'video'}</h3>
     ${(card.links || []).length ? (card.links || []).map((l) => `<div class="row" style="align-items:flex-start;flex-wrap:nowrap"><img src="${thumb(l.id)}" alt="" style="width:36px;height:64px;object-fit:cover;border-radius:3px"><div style="min-width:0"><a class="link" href="#/${other}/${l.id}">${esc(l.title || l.id)}</a><p class="small soft" style="margin-top:4px">${esc(l.note || '')}</p>
@@ -131,14 +139,15 @@ async function drawDrawer() {
          <textarea id="d-linknote" rows="2" placeholder="What changed against the ${other === 'ideas' ? 'idea' : 'video'} (stored on the link)" style="margin-top:8px"></textarea>`}
     <h3 class="small muted" style="margin:20px 0 6px">Actions</h3>
     <div class="row">
-      <button class="btn small" id="d-resync">Resync stats</button>
+      ${B.shelf === 'videos' ? `<a class="btn small primary" href="#/stats/${card.id}">Full stats</a>` : ''}<button class="btn small" id="d-watch">Watch here</button><button class="btn small" id="d-resync">${card.partial ? 'Retry fetch' : 'Resync stats'}</button>
       <a class="btn small" href="https://www.youtube.com/${card.isShorts ? 'shorts/' : 'watch?v='}${card.id}" target="_blank" rel="noopener">Open on YouTube</a>
       <button class="btn small" data-dl="best">${local ? 'Downloaded' : 'Download video'}</button><button class="btn small" data-dl="720p">720p</button><button class="btn small" data-dl="audio">Audio</button>
     </div>
     <div class="row" style="margin-top:8px"><button class="btn small text" data-copy="title">Copy title</button><button class="btn small text" data-copy="tags">Copy tags</button>
       <button class="btn small text" data-copy="desc">Copy description</button><button class="btn small text" data-copy="seo">Copy SEO pack</button><button class="btn small text" data-copy="json">Copy JSON</button></div>
-    ${(card.tags || []).length ? `<h3 class="small muted" style="margin:18px 0 6px">Tags</h3><div class="tags">${card.tags.map((t) => `<span>${esc(t)}</span>`).join('')}</div>` : ''}
-    ${card.description ? `<details style="margin-top:14px"><summary class="small muted" style="cursor:pointer">Description</summary><p class="small soft" style="white-space:pre-wrap;margin-top:8px">${esc(card.description)}</p></details>` : ''}`;
+    ${dvf.categories !== false && (card.categories || []).length ? `<h3 class="small muted" style="margin:18px 0 6px">Categories</h3><div class="tags">${card.categories.map((t) => `<span>${esc(t)}</span>`).join('')}</div>` : ''}
+    ${dvf.tags !== false && (card.tags || []).length ? `<h3 class="small muted" style="margin:18px 0 6px">Tags</h3><div class="tags">${card.tags.map((t) => `<span>${esc(t)}</span>`).join('')}</div>` : ''}
+    ${dvf.description !== false && card.description ? `<details style="margin-top:14px" ${dset.autoExpandDesc ? 'open' : ''}><summary class="small muted" style="cursor:pointer">Description (${card.description.length} characters)</summary><p class="small soft" style="white-space:pre-wrap;margin-top:8px">${esc(card.description)}</p></details>` : ''}`;
   const pts = (card.statLog || []).map((e) => [new Date(e.at).getTime(), e.views]).filter((p) => p[1] != null);
   const up = card.uploadIso ? new Date(card.uploadIso).getTime() : null;
   if (pts.length) {
@@ -148,12 +157,35 @@ async function drawDrawer() {
   const refreshCards = async () => { forget('/api/sb/'); B.cards = await get(`/api/sb/cards?shelf=${B.shelf}&fresh=1`); drawList(); drawDrawer(); };
   dr.querySelector('#d-close').onclick = () => { location.hash = `#/${B.shelf}`; };
   dr.querySelector('#d-save').onclick = async () => {
-    try { await post(`/api/sb/card/${card.id}/edit`, { status: dr.querySelector('#d-status').value, note: dr.querySelector('#d-note').value }); toast('Saved to Sceneboard'); refreshCards(); }
+    try { await post(`/api/sb/card/${card.id}/edit`, { status: dr.querySelector('#d-status').value, note: dr.querySelector('#d-note').value }); toast('Saved'); refreshCards(); }
     catch (e) { toast(e.message, true); }
   };
   dr.querySelector('#d-hide').onclick = async () => {
     try { await post(`/api/sb/card/${card.id}/edit`, { hidden: !card.hidden }); toast(card.hidden ? 'Shown again' : 'Hidden'); refreshCards(); } catch (e) { toast(e.message, true); }
   };
+  const zt = dr.querySelector('#d-thumb');
+  if (zt) zt.onclick = () => {
+    const d = document.createElement('dialog');
+    d.style.cssText = 'padding:8px;width:auto;max-width:96vw';
+    d.innerHTML = `<img src="${thumb(card.id)}" alt="" style="display:block;max-height:${Math.min(94, Math.round(70 * (dset.zoomSize || 100) / 100))}vh;max-width:94vw">`;
+    d.onclick = () => d.close(); d.onclose = () => d.remove();
+    document.body.append(d); d.showModal();
+  };
+  dr.querySelector('#d-watch').onclick = () => {
+    dr.querySelector('#d-hero').innerHTML = `<iframe class="hero" style="width:100%;aspect-ratio:${card.isShorts ? '9/16' : '16/9'};border:0;max-height:${Math.round(62 * (dset.watchSize || 100) / 100)}vh" allow="autoplay; encrypted-media; fullscreen" allowfullscreen
+      src="https://www.youtube-nocookie.com/embed/${card.id}?autoplay=1&rel=0"></iframe>`;
+  };
+  dr.querySelector('#d-del').onclick = async () => {
+    if (!confirm(`Delete "${card.title}" from ${B.shelf === 'ideas' ? 'Ideas' : 'My videos'}? Its links go too. (The board keeps a daily backup.)`)) return;
+    try { await post(`/api/sb/card/${card.id}/delete`); toast('Deleted'); forget('/api/sb/'); B.cards = await get(`/api/sb/cards?shelf=${B.shelf}`); location.hash = `#/${B.shelf}`; drawList(); }
+    catch (e) { toast(e.message, true); }
+  };
+  dr.querySelector('#d-cmp').onclick = () => { toggleCmp(card.id); drawList(); drawDrawer(); };
+  dr.querySelectorAll('#d-ctags [data-ct]').forEach((b) => b.onclick = async () => {
+    const cur = new Set(card.customTags || []);
+    if (cur.has(b.dataset.ct)) cur.delete(b.dataset.ct); else cur.add(b.dataset.ct);
+    try { await post(`/api/sb/card/${card.id}/edit`, { customTags: [...cur] }); card.customTags = [...cur]; b.classList.toggle('on'); } catch (e) { toast(e.message, true); }
+  });
   dr.querySelector('#d-resync').onclick = async (e) => {
     e.target.disabled = true; e.target.textContent = 'Resyncing…';
     try { await post(`/api/sb/card/${card.id}/resync`); toast('Stats refreshed'); refreshCards(); } catch (err) { toast(err.message, true); e.target.disabled = false; }
@@ -174,18 +206,75 @@ async function drawDrawer() {
   const linkSel = dr.querySelector('#d-linkto');
   if (linkSel) {
     const others = await cached(`/api/sb/cards?shelf=${other}`).catch(() => []);
-    linkSel.innerHTML = `<option value="">Link to…</option>${others.filter((o) => !(o.links || []).length).map((o) => `<option value="${o.id}">${esc((o.title || o.id).slice(0, 80))}</option>`).join('')}`;
+    const pick = dset.hideLinked === false ? others : others.filter((o) => !(o.links || []).length);   // Sceneboard's "Hide linked"
+    linkSel.innerHTML = `<option value="">Link to…</option>${pick.map((o) => `<option value="${o.id}">${(o.links || []).length ? '(linked) ' : ''}${esc((o.title || o.id).slice(0, 80))}</option>`).join('')}`;
     dr.querySelector('#d-link').onclick = async () => {
       if (!linkSel.value) return;
       const body = B.shelf === 'ideas' ? { ideaId: card.id, videoId: linkSel.value } : { ideaId: linkSel.value, videoId: card.id };
+      const target = pick.find((o) => o.id === linkSel.value);
+      if (target && (target.links || []).length) {
+        if (!confirm('That card is already linked. Swap the link to this one?')) return;
+        body.replace = true;
+      }
       body.note = dr.querySelector('#d-linknote').value;
       try { await post('/api/sb/links', body); toast('Linked'); refreshCards(); } catch (e) { toast(e.message, true); }
     };
   }
 }
 
+// ---------------------------------------------------------------- compare (up to 4 cards, both shelves)
+function cmpList() { try { return JSON.parse(localStorage.getItem('raio.compare') || '[]'); } catch { return []; } }
+function toggleCmp(id) {
+  let l = cmpList();
+  if (l.includes(id)) l = l.filter((x) => x !== id);
+  else { if (l.length >= 4) { toast('Compare holds 4 cards; remove one first', true); return; } l.push(id); }
+  localStorage.setItem('raio.compare', JSON.stringify(l)); drawHeader();
+}
+async function openCompare() {
+  const ids = cmpList();
+  const cards = (await Promise.all(ids.map((id) => get(`/api/sb/card/${id}`).then((r) => r.card).catch(() => null)))).filter(Boolean);
+  const rows = [['Views', (c) => c.views, 1], ['Views / day', (c) => c.viewsPerDay, 1], ['Likes', (c) => c.likes, 1], ['Like rate %', (c) => (c.likeRate != null ? +(c.likeRate * 100).toFixed(2) : null), 1],
+    ['Comments', (c) => c.comments, 1], ['Age (days)', (c) => c.ageDays, 0], ['Length (s)', (c) => c.duration, 0], ['Uploaded', (c) => (c.uploadIso || '').slice(0, 10), 0]];
+  const body = B.el.querySelector('#b-cmp-body');
+  body.innerHTML = cards.length ? `<table class="list"><thead><tr><th></th>${cards.map((c) => `<th style="white-space:normal;max-width:220px"><img src="${thumb(c.id)}" alt="" style="width:60px;aspect-ratio:9/16;object-fit:cover;border-radius:4px;display:block;margin-bottom:6px">${esc(c.title)}</th>`).join('')}</tr></thead><tbody>
+    ${rows.map(([label, f, best]) => { const vals = cards.map(f); const top = best ? Math.max(...vals.filter((v) => typeof v === 'number')) : null;
+      return `<tr><td class="muted">${label}</td>${vals.map((v) => `<td class="num ${best && v === top && cards.length > 1 ? 'good-ink' : ''}"><b>${typeof v === 'number' ? fmt(v) : esc(v ?? '—')}</b></td>`).join('')}</tr>`; }).join('')}</tbody></table>`
+    : '<p class="empty">Add cards with Add to compare in a card.</p>';
+  B.el.querySelector('#b-cmp').showModal();
+}
+function drawHeader() {
+  const el = B.el;
+  const partial = B.cards.filter((c) => c.partial).length;
+  const r = el.querySelector('#b-retry'); r.hidden = !partial; r.textContent = `Retry ${partial} partial`;
+  const c = el.querySelector('#b-compare'); const n = cmpList().length; c.hidden = !n; c.textContent = `Compare ${n}`;
+}
+
 function wire() {
   const el = B.el;
+  el.querySelector('#b-retry').onclick = async () => {
+    try { const r = await post('/api/sb/retry-partial', { shelf: B.shelf }); toast(`Retrying ${r.count} partial card(s) in the background`); } catch (e) { toast(e.message, true); }
+  };
+  el.querySelector('#b-compare').onclick = openCompare;
+  const cc = el.querySelector('#b-chancheck');
+  if (cc) cc.onclick = async () => {
+    cc.disabled = true; cc.textContent = 'Checking…';
+    try {
+      const r = await post('/api/sb/channel-import', {});
+      const parts = [`${r.added.length} new`, `${r.already} already here`];
+      if (r.on_ideas.length) parts.push(`${r.on_ideas.length} on Ideas (left there)`);
+      if (r.failed.length) parts.push(`${r.failed.length} failed`);
+      toast(`${r.channel || 'Channel'}: checked ${r.checked} newest · ${parts.join(' · ')}${r.added.length ? ': ' + r.added.map((a) => a.title).join(', ') : ''}`, !!r.failed.length);
+      if (r.added.length) { forget('/api/sb/'); B.cards = await get('/api/sb/cards?shelf=videos'); drawList(); }
+    } catch (e) { toast(e.message, true); }
+    cc.disabled = false; cc.textContent = 'Check my channel';
+  };
+  el.querySelector('#b-cmp-close').onclick = () => el.querySelector('#b-cmp').close();
+  el.querySelector('#b-cmp-clear').onclick = () => { localStorage.setItem('raio.compare', '[]'); el.querySelector('#b-cmp').close(); drawHeader(); drawList(); };
+  el.querySelector('#b-export').onclick = async () => {
+    const r = await get(`/api/sb/export.txt?shelf=${B.shelf}`);
+    const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([r.text], { type: 'text/plain' }));
+    a.download = `raio-${B.shelf}-stats-${new Date().toISOString().slice(0, 10)}.txt`; a.click();
+  };
   const redraw = () => { savePrefs(); drawList(); };
   el.querySelector('#b-q').oninput = (e) => { B.p.q = e.target.value; redraw(); };
   el.querySelector('#b-status').onchange = (e) => { B.p.status = e.target.value; redraw(); };

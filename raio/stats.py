@@ -1,9 +1,9 @@
 """Analytics over calendar time (views gained per hour/day, channel total, per-video lines) and the hourly stat sync
-that gives those graphs their resolution. Source: Sceneboard's statLog (public counts, one point per resync)."""
+that gives those graphs their resolution. Source: the board's statLog (public counts, one point per resync)."""
 import threading
 import time
 
-from . import bridges, config, db
+from . import board, config, db
 from .hub import _ts, _upload_ts, sb_cards, sb_invalidate
 
 RANGES = {  # name: (seconds back, bucket seconds)
@@ -13,7 +13,7 @@ RANGES = {  # name: (seconds back, bucket seconds)
 
 
 def points(card, studio_curve=None):
-    """[(ts, views)] sorted: (upload, 0), every Sceneboard stat log entry, and the cumulative views curve from the
+    """[(ts, views)] sorted: (upload, 0), every board stat log entry, and the cumulative views curve from the
     latest Studio capture (hour-level, read by the extension from Studio's own chart)."""
     up = _upload_ts(card)
     pts = []
@@ -151,20 +151,29 @@ def sync_state():
 
 
 def sync_now(actor="raio"):
-    """Resync every My Videos card uploaded in the last `max_age_days`, one at a time (yt-dlp through Sceneboard)."""
+    """Resync every My Videos card uploaded in the last `max_age_days`, one at a time (yt-dlp, through the built-in board)."""
     if _sync["running"]:
         return sync_state()
     max_age = float(config.load().get("stats_sync", {}).get("max_age_days", 14))
     _sync.update(running=True, errors=[])
     try:
+        st = board.load().get("settings") or {}
+        if st.get("autoImport") and st.get("myChannel"):
+            try:
+                res = board.import_my_channel()
+                _sync["imported"] = len(res["added"])
+                if res["added"]:
+                    db.log(actor, "board.channel_import", res.get("channel") or "", {"added": len(res["added"]), "titles": [a["title"] for a in res["added"]]})
+            except board.BoardError as e:
+                _sync["errors"].append(f"channel import: {e}")
         now = time.time()
         ids = [c["id"] for c in sb_cards("videos", fresh=True) if (_upload_ts(c) or 0) >= now - max_age * 86400]
         done = 0
         for i in ids:
             try:
-                bridges.sb(f"/api/cards/{i}/resync", "POST", {}, timeout=180)
+                board.resync(i)
                 done += 1
-            except bridges.BridgeError as e:
+            except board.BoardError as e:
                 _sync["errors"].append(f"{i}: {e}")
         sb_invalidate()
         _sync.update(last=round(time.time() * 1000), count=done)
@@ -182,7 +191,7 @@ def start_scheduler():
             every = max(15, int(cfg.get("every_min", 60))) * 60
             if cfg.get("enabled", True):
                 last = (_sync["last"] or 0) / 1000
-                if time.time() - last >= every and bridges.sb_up():
+                if time.time() - last >= every:
                     try:
                         sync_now()
                     except Exception as e:  # noqa: BLE001 - keep the scheduler alive

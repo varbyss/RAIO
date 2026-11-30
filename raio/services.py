@@ -26,16 +26,6 @@ def _defs():
             "flags": DETACHED | NEW_GROUP, "env": {}, "port": int(b.get("url", ":8765").rsplit(":", 1)[-1]),
             "exists": os.path.exists(os.path.join(b["repo"], b["script"])),
         },
-        "sceneboard": {
-            "title": "Sceneboard", "up": bridges.sb_up, "url": s.get("url"),
-            "cwd": s["folder"], "cmd": list(s["command"]),
-            # a console of its own, hidden: the yt-dlp runs it starts inherit it instead of each flashing a new window
-            # (with no console at all, every child console app opened a visible window and stole focus)
-            "flags": NEW_CONSOLE | NEW_GROUP, "hidden": True,
-            "env": {"PORT": str(s.get("port", 6767)), "PYTHONIOENCODING": "utf-8"},
-            "port": int(s.get("port", 6767)),
-            "exists": os.path.exists(os.path.join(s["folder"], "server.py")),
-        },
     }
 
 
@@ -137,7 +127,7 @@ def stop(name, actor="user"):
 
 
 def ensure(names=None, timeout=30, actor="user"):
-    names = names or ["brm", "sceneboard"]
+    names = [n for n in (names or ["brm"]) if n != "sceneboard"]     # the board is built into RAIO now
     defs = _defs()
     for n in names:
         if n not in defs:
@@ -153,3 +143,23 @@ def ensure(names=None, timeout=30, actor="user"):
         if not result[n]["up"]:
             result[n]["log"] = _tail(log_path(n))
     return result
+
+
+def old_sceneboard():
+    """The separate Sceneboard app, if it still runs on 6767 (RAIO's built-in board answers that port otherwise)."""
+    from . import compat
+    if compat.running():
+        return None
+    pid = port_pid(6767)
+    return {"pid": pid} if pid else None
+
+
+def stop_old_sceneboard(actor="user"):
+    """Stop the old app and take over its port with RAIO's compatible API."""
+    from . import compat
+    info = old_sceneboard()
+    if info:
+        subprocess.run(["taskkill", "/PID", str(info["pid"]), "/T", "/F"], capture_output=True, creationflags=NO_WINDOW)
+        db.log(actor, "board.old_sceneboard_stopped", str(info["pid"]))
+        time.sleep(1.0)
+    return {"stopped": bool(info), "compat_api": bool(compat.start()) or compat.running()}

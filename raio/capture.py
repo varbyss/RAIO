@@ -85,11 +85,10 @@ def capture(body, actor="extension"):
 
 
 def _resync(vid):
+    from . import board
     try:
-        bridges.sb(f"/api/cards/{vid}/resync", "POST", {}, timeout=180)
-        from .hub import sb_invalidate
-        sb_invalidate()
-    except bridges.BridgeError:
+        board.resync(vid)
+    except board.BoardError:
         pass
 
 
@@ -198,7 +197,11 @@ def _create_note(video_id):
     spec = importlib.util.spec_from_file_location("raio_vault_import_videos", script)
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)          # defines functions only; its main() runs under __main__
-    card = bridges.sb(f"/api/cards/{video_id}").get("card")
+    from . import board
+    try:
+        card = board.get_card(video_id).get("card")
+    except board.BoardError:
+        card = None
     if not card:
         return None
     path = os.path.join(o["vault"], o["videos_dir"], mod.stem_for(card) + ".md")
@@ -213,7 +216,7 @@ def write_note(video_id):
     if not path:
         try:
             path = _create_note(video_id)
-        except (bridges.BridgeError, OSError, AttributeError) as e:
+        except (OSError, AttributeError, ValueError) as e:
             return f"no note in the vault for this video and it could not be made ({e})"
     if not path:
         return "no note in the vault for this video (Sceneboard has no card for it)"

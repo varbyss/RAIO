@@ -14,7 +14,7 @@ and Sceneboard merged into RAIO. **Not built:** the editor's proposal preview an
 | Review | every submitted cut with posters; the review screen (player, notes, montage strip, verdicts, Send to Claude, Queue in BRM) |
 | Projects | every project folder, cross out / recover, notes, cuts, files in `edit/`, its uploads, its `.blend` files → add to BRM |
 | Render | **all of BRM**: live progress, start / pause / stop, filter, multi-select (Ctrl/Shift), drag-and-drop reorder (also while rendering, for jobs after the current one), enable/disable, render again, duplicate, move, re-read, make MP4, remove, clear finished, per-job settings editor (frames, samples, resolution, engine, format, camera, output…), add files or folders, "when the queue finishes", BRM settings, the BRM log |
-| Ideas / My videos | **all of Sceneboard's shelves**: thumbnail wall or table, search, status / Shorts / hidden filters, sort, detail drawer (local video or thumbnail, stats, stat-log chart, status, scene plan, hide, link / unlink, resync, download best / 720p / audio, copy title / tags / description / SEO pack / JSON), add any number of links, list a channel, resync everything shown |
+| Ideas / My videos | **the video board, built in (replaces the Sceneboard app; see docs/BOARD.md)**: thumbnail wall or table, search, status / Shorts / hidden filters, sort, detail drawer (local video or thumbnail, stats, stat-log chart, status, scene plan, hide, link / unlink, resync, download best / 720p / audio, copy title / tags / description / SEO pack / JSON), add any number of links, list a channel, resync everything shown |
 | Analytics | ranges 24 h–all, views gained per hour/day (measured vs estimated), videos over time, top in range, channel total, views by age, retention, same age, uploads per week, every video (+ Studio columns), crosshair hover, drag-to-zoom, hourly auto-sync |
 | Brave extension | `extension/` (MV2): reads YouTube Studio pages (cards + charts), saves to RAIO, writes the video's Obsidian note (`## Studio stats`) and resyncs Sceneboard. Pair in Settings |
 | Activity / Settings | the full log with filters; services, folders, Claude prompt |
@@ -60,6 +60,7 @@ On the strip: drag a note to move it, drag its ends to resize it, Shift+drag a p
 | [docs/CLAUDE.md](docs/CLAUDE.md) | Claude Code: MCP tools, the review loop, the feedback document |
 | [docs/EXTENSION.md](docs/EXTENSION.md) | the Brave extension (planned) |
 | [docs/ANALYTICS.md](docs/ANALYTICS.md) | the analytics page (planned) |
+| [docs/BOARD.md](docs/BOARD.md) | the built-in video board (was Sceneboard) and the old API on port 6767 |
 | [docs/ANALYSIS.md](docs/ANALYSIS.md) | the plan checked against this PC, with the risks and decisions |
 
 `data/` (DB, config with the token, snapshots, stills, logs) and `yt/` (saved Studio pages with channel data) are

@@ -85,8 +85,8 @@
   }
   const isTime = (t) => /^\d+:\d{2}(:\d{2})?$/.test(t);
   const dateOf = (t) => (/[A-Za-z]{3,}.*\d{4}|\d{4}-\d{2}-\d{2}/.test(t) ? Date.parse(t.replace(/,(?=\s*\d{1,2}:\d{2})/, '')) : NaN);
-  function readChart(card) {
-    const path = card.querySelector('path.line-series');
+  function readChart(card, path) {
+    path = path || card.querySelector('path.line-series');
     if (!path || !path.getAttribute('d')) return null;
     const svg = path.ownerSVGElement; const ctm = path.getScreenCTM && path.getScreenCTM();
     if (!svg || !ctm) return null;
@@ -102,15 +102,27 @@
       .filter((x) => x.t && x.r.width > 0 && x.r.top > 1)
       .map((x) => ({ ...x, cx: x.r.left + x.r.width / 2, cy: x.r.top + x.r.height / 2, right: Math.round(x.r.right) }));
     const ys = pts.map((p) => p[1]), xs = pts.map((p) => p[0]);
-    const top = Math.min(...ys), bottom = Math.max(...ys), l = Math.min(...xs), r = Math.max(...xs);
+    // the scale labels span the whole plot, not just the line: a video under its "typical performance" band draws a low
+    // line that would leave fewer than two labels beside it. So use the plot area (Studio's mouse pane) when there is one.
+    const pane = svg.querySelector('rect.mouseCapturePane');
+    const pb = pane && pane.getBoundingClientRect();
+    const top = Math.min(...ys, pb && pb.height > 10 ? pb.top : Infinity), bottom = Math.max(...ys, pb && pb.height > 10 ? pb.bottom : -Infinity);
+    const l = Math.min(...xs), r = Math.max(...xs);
     // axis labels sit beside the plot (not over it) and within its height; headline numbers elsewhere in the card don't
-    const yT = group(labels.filter((x) => !isTime(x.t) && parseNum(x.t) && x.cy >= top - 14 && x.cy <= bottom + 14
-      && (x.r.right <= l + 8 || x.r.left >= r - 8)), 'right', 4).map((x) => ({ v: parseNum(x.t).value, y: x.cy, t: x.t }));
-    const xT = group(labels.filter((x) => isTime(x.t) || !Number.isNaN(dateOf(x.t))), 'cy', 4)
+    const beside = (x) => parseNum(x.t) && x.cy >= top - 14 && x.cy <= bottom + 14 && (x.r.right <= l + 8 || x.r.left >= r - 8);
+    let yT = group(labels.filter((x) => !isTime(x.t) && beside(x)), 'right', 4).map((x) => ({ v: parseNum(x.t).value, y: x.cy, t: x.t }));
+    let yTime = false;
+    if (yT.length < 2) {           // a y axis in m:ss (Average view duration)
+      yT = group(labels.filter((x) => isTime(x.t) && beside(x)), 'right', 4).map((x) => ({ v: parseNum(x.t).value, y: x.cy, t: x.t, el: x }));
+      yTime = yT.length >= 2;
+    }
+    const usedY = new Set(yTime ? yT.map((t) => t.el) : []);
+    const xT = group(labels.filter((x) => !usedY.has(x) && (isTime(x.t) || !Number.isNaN(dateOf(x.t)))), 'cy', 4)
       .map((x) => ({ v: isTime(x.t) ? parseNum(x.t).value : dateOf(x.t), x: x.cx, kind: isTime(x.t) ? 's' : 'date' }));
     if (yT.length < 2) return null;
     const y0 = yT.reduce((a, b) => (b.y > a.y ? b : a)), y1 = yT.reduce((a, b) => (b.y < a.y ? b : a));
-    const fy = (py) => y0.v + ((py - y0.y) / (y1.y - y0.y || 1)) * (y1.v - y0.v);
+    const floor = Math.min(y0.v, y1.v) >= 0 ? 0 : -Infinity;   // an axis from 0 up: no point dips below it
+    const fy = (py) => Math.max(floor, y0.v + ((py - y0.y) / (y1.y - y0.y || 1)) * (y1.v - y0.v));
     const left = pts[0][0], right = pts[pts.length - 1][0];
     let fx = null, xUnit = 'pct';
     if (xT.length >= 2) {
@@ -122,9 +134,29 @@
     }
     const r2 = (v) => Math.round(v * 100) / 100;
     return {
-      xUnit, yUnit: yT.some((t) => /%/.test(t.t)) ? '%' : null,
+      xUnit, yUnit: yTime ? 's' : yT.some((t) => /%/.test(t.t)) ? '%' : null,
       points: pts.map(([px, py]) => [fx ? (xUnit === 'date' ? Math.round(fx(px)) : Math.max(0, r2(fx(px)))) : r2(((px - left) / (right - left || 1)) * 100), r2(fy(py))]),
     };
+  }
+
+  // bar charts (48 hour views: one bar per hour, newest on the right): heights through the y-axis labels
+  function readBars(card) {
+    const svg = card.querySelector('ytcp-bar-chart-view-model svg, ytcp-aplos-bar-chart svg');
+    if (!svg) return null;
+    // Studio draws each bar as a rounded path.bar (a rect only in older builds)
+    const rects = [...svg.querySelectorAll('path.bar, rect.bar')].map((r) => r.getBoundingClientRect()).filter((r) => r.width > 0 && r.width < 60 && r.height >= 0);
+    if (rects.length < 3) return null;
+    const bottom = Math.max(...rects.map((r) => r.bottom));
+    const bars = rects.filter((r) => Math.abs(r.bottom - bottom) < 2).sort((a, b) => a.left - b.left);
+    const labels = [...card.querySelectorAll('*')].filter((e) => !e.children.length)
+      .map((e) => ({ t: clean(e.textContent), r: e.getBoundingClientRect() }))
+      .filter((x) => x.t && x.r.width > 0 && parseNum(x.t) && !isTime(x.t) && x.r.left >= Math.max(...bars.map((b) => b.right)) - 4)
+      .map((x) => ({ v: parseNum(x.t).value, y: x.r.top + x.r.height / 2 }));
+    if (labels.length < 2) return null;
+    const y0 = labels.reduce((a, b) => (b.y > a.y ? b : a)), y1 = labels.reduce((a, b) => (b.y < a.y ? b : a));
+    const per = (y1.v - y0.v) / ((y0.y - y1.y) || 1);           // value per pixel
+    const now = Date.now(), hour = 3600e3;
+    return bars.map((b, i) => [Math.round((now - (bars.length - 1 - i) * hour) / hour) * hour, Math.max(0, Math.round(b.height * per))]);
   }
 
   const slug = (s) => clean(s).toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '');
@@ -149,7 +181,10 @@
     'Watch time (hours)': (c, m) => { m.watch_time_h = first(c.items)?.value; },
     'Subscribers': (c, m) => { m.subs_gained = first(c.items)?.value; },
     'Estimated revenue': (c, m) => { m.revenue_usd = first(c.items)?.value; },
-    '48 hour views': (c, m) => { const n = c.items.filter(isNum).map((x) => parseNum(x).value); m.views_48h = n[0]; },
+    '48 hour views': (c, m, sr, card) => { const n = c.items.filter(isNum).map((x) => parseNum(x).value); m.views_48h = n[0];
+      const b = card && readBars(card); if (b) sr.views_48h_hourly = b; },
+    'Top demographics': (c, m) => { const t = c.items.filter((x) => !isNum(x));
+      m.demographics = { gender: t.find((x) => /male|female|kobiet|mężczy/i.test(x)) || null, age: t.find((x) => /\d+\s*[–-]\s*\d+|\d+\+/.test(x)) || null }; },
     'Total subscribers': (c, m) => { m.subscribers = first(c.items)?.value; },
     'Unique viewers': (c, m) => { m.unique_viewers = first(c.items)?.value; },
     'Likes': (c, m) => { m.likes = first(c.items)?.value; },
@@ -216,15 +251,38 @@
     const id = identify(url);
     const out = { ...id, url, title: clean(document.title.replace(/ - YouTube Studio$/, '')), metrics: {}, series: {}, cards: [], read_at: new Date().toISOString() };
     if (id.platform === 'youtube' && id.page !== 'public') {
+      const undated = [];
       for (const card of topCards()) {
         const c = readCard(card);
         if (!c.title) continue;
-        out.cards.push({ title: c.title, range: c.range, items: c.items.slice(0, 60), chart: c.chart && c.chart.points ? { points: c.chart.points.length, xUnit: c.chart.xUnit, yUnit: c.chart.yUnit } : null });
+        // a card that shows axis labels (two dates or m:ss ticks) but gave no curve: its chart hasn't drawn yet
+        const hasAxis = c.items.filter((x) => !Number.isNaN(dateOf(x)) || isTime(x)).length >= 2;
+        out.cards.push({ title: c.title, range: c.range, items: c.items.slice(0, 60), chartMissing: hasAxis && !(c.chart && c.chart.points),
+          chart: c.chart && c.chart.points ? { points: c.chart.points.length, xUnit: c.chart.xUnit, yUnit: c.chart.yUnit } : null });
         if (c.chart?.points && c.chart.xUnit === 'date') out.series[slug(c.title) + '_over_time'] = c.chart.points;
+        // a chart with several lines (Views with Engaged views): the highest line is the card's metric, every other line
+        // takes the next legend label in the card ("Engaged views")
+        const paths = [...card.querySelectorAll('path.line-series')];
+        if (paths.length > 1 && c.chart?.xUnit === 'date') {
+          const extra = paths.map((pa) => readChart(card, pa)).filter((ch) => ch && ch.points && ch.xUnit === 'date');
+          extra.sort((a, b) => b.points[b.points.length - 1][1] - a.points[a.points.length - 1][1]);
+          const legend = c.items.filter((x) => !isNum(x) && Number.isNaN(dateOf(x)) && !isTime(x) && x !== c.title && x.length < 40);
+          out.series[slug(c.title) + '_over_time'] = extra[0].points;
+          extra.slice(1).forEach((ch, i) => { out.series[(legend[i] ? slug(legend[i]) : slug(c.title) + '_' + (i + 2)) + '_over_time'] = ch.points; });
+        }
+        else if (c.chart?.points && c.chart.xUnit === 'pct') undated.push([slug(c.title) + '_over_time', c.chart.points]);
         const fn = MAP[c.title];
-        if (fn) { try { fn(c, out.metrics, out.series); } catch (e) { out.cards[out.cards.length - 1].error = String(e); } }
+        if (fn) { try { fn(c, out.metrics, out.series, card); } catch (e) { out.cards[out.cards.length - 1].error = String(e); } }
         if (!out.range_label && /since published|last \d+ days|first \d+/i.test(c.range)) out.range_label = c.range;
       }
+      // undated small charts (Likes, Shares, Average view duration…) span the same range as the page's dated chart
+      const dated = Object.values(out.series).find((v) => Array.isArray(v) && v.length > 1 && v[0][0] > 1e11);
+      if (dated) {
+        const t0 = dated[0][0], t1 = dated[dated.length - 1][0];
+        for (const [k, pts] of undated) if (!out.series[k]) out.series[k] = pts.map(([p, y]) => [Math.round(t0 + (p / 100) * (t1 - t0)), y]);
+      }
+      // how many charts the page draws, so the popup and the on-page note can say "3 of 5"
+      out.charts_on_page = document.querySelectorAll('yt-card-view-model ytcp-aplos-line-chart svg, yt-card-view-model ytcp-aplos-bar-chart svg').length;
       const lines = document.body.innerText.split('\n').map(clean).filter(Boolean);
       if (id.page === 'earn') readEarn(lines, out.metrics);
       if (id.page.startsWith('content')) readContentList(out.metrics);
@@ -243,5 +301,66 @@
       if (msg && msg.type === 'raio-read') { try { reply({ ok: true, data: window.raioRead() }); } catch (e) { reply({ ok: false, error: String(e) }); } }
       return false;
     });
+    autoSave();
+  }
+
+  // ---------------------------------------------------------------- auto-save (no click needed)
+  // On every Studio analytics / Earn / Content page: read every 1.5 s, and once two reads in a row agree, send the result
+  // to RAIO. Keep watching for 3 minutes; when more appears (a chart that draws when scrolled into view, a new range),
+  // save again. A read with less on it than the last save (the page is switching) is never sent.
+  function autoSave() {
+    const WATCH_MS = 180e3, CHART_GRACE_MS = 8e3;
+    let s = null, busy = false, warned = false;
+    const score = (d) => Object.keys(d.metrics).length + Object.keys(d.series).length * 2;
+    // what is on the page, not the values: the 48 hour / realtime counters change every few seconds
+    const sig = (d) => JSON.stringify([d.page, d.video_id || d.channel_id, d.range_label, Object.keys(d.metrics).sort(),
+      Object.keys(d.series).sort()]);
+    setInterval(() => {
+      if (document.hidden || busy) return;
+      if (!s || s.url !== location.href) s = { url: location.href, start: Date.now(), prev: null, saved: null, best: 0 };
+      if (Date.now() - s.start > WATCH_MS) return;
+      const id = identify(pageUrl());
+      if (id.platform !== 'youtube' || id.page === 'public' || id.page === 'unknown') return;
+      let d;
+      try { d = window.raioRead(); } catch (e) { return; }
+      const n = score(d);
+      if (!n) return;
+      const g = sig(d);
+      if (g !== s.prev) { s.prev = g; return; }                       // still changing: wait for two equal reads
+      if (g === s.saved || (s.saved && n <= s.best)) return;          // after the first save: only when more appeared
+      if (d.cards.some((c) => c.chartMissing) && Date.now() - s.start < CHART_GRACE_MS) return;
+      busy = true;
+      const mine = s;
+      chrome.runtime.sendMessage({ type: 'auto-capture', data: d }, (r) => {
+        busy = false;
+        if (chrome.runtime.lastError || !r) return;
+        if (r.ok && !r.skipped) { mine.saved = g; mine.best = n; notice(`Saved to RAIO · ${pageName(d.page)} · ${chartWord(d)}`); }
+        else if (r.ok && r.skipped === 'same') { mine.saved = g; mine.best = n; }
+        else if (r.skipped === 'off') { mine.start = 0; }                  // auto-save switched off: stop watching this page
+        else if (!warned) { warned = true; mine.start = 0; notice(`RAIO: not saved (${r.error || r.skipped})`, true); }
+      });
+    }, 1500);
+  }
+  const chartWord = (d) => {
+    const vals = Object.values(d.metrics);
+    const nums = vals.filter((v) => typeof v === 'number').length, lists = vals.filter((v) => v && typeof v === 'object').length;
+    const curves = Object.keys(d.series).map((k) => k.replace(/_over_time$/, '').replace(/_/g, ' '));
+    return `${nums} numbers · ${curves.length} curve${curves.length === 1 ? '' : 's'}${curves.length ? ' (' + curves.join(', ') + ')' : ''} · ${lists} breakdown${lists === 1 ? '' : 's'}`;
+  };
+  const pageName = (p) => (p || '').replace(/^channel_/, 'channel ').replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase());
+
+  let noticeHost = null;
+  function notice(text, err) {
+    if (!noticeHost) {
+      noticeHost = document.createElement('div');
+      noticeHost.style.cssText = 'position:fixed;right:18px;bottom:18px;z-index:2147483647;pointer-events:none';
+      const root = noticeHost.attachShadow({ mode: 'closed' });
+      root.innerHTML = '<style>div{font:500 13px/1.4 "Segoe UI",system-ui,sans-serif;color:#f4f4f5;background:#1c1c1f;border:1px solid #3a3a3f;border-left:3px solid #5fc39c;border-radius:8px;padding:9px 14px;box-shadow:0 6px 24px rgba(0,0,0,.35);opacity:0;transform:translateY(6px);transition:opacity .2s,transform .2s;max-width:380px}div.on{opacity:1;transform:none}div.err{border-left-color:#f06b82}</style><div></div>';
+      noticeHost._box = root.querySelector('div');
+      document.documentElement.append(noticeHost);
+    }
+    const b = noticeHost._box;
+    b.textContent = text; b.className = err ? 'err on' : 'on';
+    clearTimeout(noticeHost._t); noticeHost._t = setTimeout(() => { b.className = err ? 'err' : ''; }, err ? 7000 : 3500);
   }
 })();
