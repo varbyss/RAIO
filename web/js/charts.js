@@ -47,19 +47,25 @@ function el(name, attrs = {}, text) {
 }
 
 // A plot frame: axes, gridlines, crosshair, hover layer and drag-to-zoom.
-function frame(host, { height, x0, x1, yMax, xTick, padL = 52 }) {
+function frame(host, { height, x0, x1, yMax, xTick, padL = 52, log = false }) {
   host.innerHTML = '';
   const W = Math.max(280, host.clientWidth || 600), H = height, padB = 24, padT = 10, padR = 10;
   const s = el('svg', { viewBox: `0 0 ${W} ${H}`, class: 'chart' });
   s.style.height = `${H}px`;
-  const ym = niceMax(yMax);
+  // log scale: 0, 10, 100, 1K … so a 10M video and a 20K video both stay readable
+  const ym = log ? Math.max(10, yMax) * 1.4 : niceMax(yMax);    // log: a little headroom above the biggest value
   const X = (x) => padL + ((x - x0) / (x1 - x0 || 1)) * (W - padL - padR);
-  const Y = (y) => padT + (1 - y / ym) * (H - padT - padB);
+  const L = (y) => Math.log10(1 + Math.max(0, y)) / Math.log10(1 + ym);
+  const Y = log ? (y) => padT + (1 - L(y)) * (H - padT - padB) : (y) => padT + (1 - y / ym) * (H - padT - padB);
   const Xinv = (px) => x0 + ((px - padL) / (W - padL - padR)) * (x1 - x0);
-  for (let i = 0; i <= 4; i++) {
-    const y = Y((ym * i) / 4);
+  const decades = Math.floor(Math.log10(ym));
+  const step = Math.max(1, Math.ceil(decades / 6));
+  const ticks = log ? [0, ...Array.from({ length: decades }, (_, i) => 10 ** (i + 1)).filter((_, i) => (decades - 1 - i) % step === 0)]
+    : [0, 1, 2, 3, 4].map((i) => (ym * i) / 4);
+  for (const v of ticks) {
+    const y = Y(v);
     s.append(el('line', { x1: padL, x2: W - padR, y1: y, y2: y, class: 'grid-line' }));
-    s.append(el('text', { x: padL - 8, y: y + 4, 'text-anchor': 'end' }, fmt((ym * i) / 4)));
+    s.append(el('text', { x: padL - 8, y: y + 4, 'text-anchor': 'end' }, fmt(v)));
   }
   const nT = Math.max(2, Math.min(8, Math.floor((W - padL) / 110)));
   for (let i = 0; i <= nT; i++) {
@@ -165,14 +171,14 @@ function interp(points, x) {
 
 // Lines [{id, name, points: [[x, y]], hl, color}] on a numeric or time x axis. The crosshair reads every series at the
 // cursor; a click picks the series closest to the cursor.
-export function lines(host, seriesList, { height = 240, xLabel, time = false, x0, x1, onZoom, onPick, yUnit = 'views' } = {}) {
+export function lines(host, seriesList, { height = 240, xLabel, time = false, x0, x1, onZoom, onPick, yUnit = 'views', log = false } = {}) {
   const all = seriesList.flatMap((s) => s.points);
   if (!all.length) { host.innerHTML = '<p class="empty">No data points in this range.</p>'; return; }
   const lo = x0 ?? Math.min(...all.map((p) => p[0])), hi = x1 ?? Math.max(...all.map((p) => p[0]));
   const span = hi - lo;
   const label = xLabel || (time ? (x) => fmtTime(x, span) : (x) => `${Math.round(x)}`);
   const visible = seriesList.map((s) => ({ ...s, points: s.points.filter((p) => p[0] >= lo - span * 0.02 && p[0] <= hi + span * 0.02) }));
-  const f = frame(host, { height, x0: lo, x1: hi || lo + 1, yMax: Math.max(1, ...visible.flatMap((s) => s.points.map((p) => p[1]))), xTick: label });
+  const f = frame(host, { height, x0: lo, x1: hi || lo + 1, yMax: Math.max(1, ...visible.flatMap((s) => s.points.map((p) => p[1]))), xTick: label, log });
   const ordered = [...visible].sort((a, b) => (a.hl ? 1 : 0) - (b.hl ? 1 : 0));
   const anyHl = visible.some((s) => s.hl);
   for (const s of ordered) {

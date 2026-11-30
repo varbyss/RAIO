@@ -23,7 +23,9 @@ export async function renderAnalytics(view, { nav, setCrumbs }) {
     <div class="grid">
       <section class="panel span-12"><div class="panel-head"><h2 class="h2" id="an-g-title">Views gained</h2><span class="small muted">Drag across the chart to zoom · double-click to reset · <span class="swatch" style="background:var(--accent)"></span> measured <span class="swatch" style="background:#3a5a80"></span> estimated between syncs</span></div>
         <p class="zoom-note" id="an-zoom" hidden></p><div id="an-gained"><p class="empty">Loading…</p></div></section>
-      <section class="panel span-8 md-12"><div class="panel-head"><h2 class="h2">Videos over time</h2><span class="small muted">top ${8} by views gained in the range · click a line to select it</span></div>
+      <section class="panel span-8 md-12"><div class="panel-head"><h2 class="h2">Videos over time</h2><span class="small muted">top ${8} by views gained in the range · click a line to select it</span>
+          <div class="seg" role="group" aria-label="Line values" id="an-lmode"><button data-m="total">Total views</button><button data-m="gained">Gained in range</button></div>
+          <div class="seg" role="group" aria-label="Scale" id="an-lscale"><button data-s="log">Log scale</button><button data-s="lin">Linear</button></div></div>
         <div id="an-lines"><p class="empty">Loading…</p></div><div class="legend" id="an-legend"></div></section>
       <section class="panel span-4 md-12"><div class="panel-head"><h2 class="h2">Top in this range</h2><span class="small muted" id="an-top-n"></span></div>
         <div class="table-wrap" style="max-height:420px"><table class="list compact" id="an-top"><tbody><tr><td class="empty">Loading…</td></tr></tbody></table></div></section>
@@ -160,8 +162,14 @@ function drawRange() {
     { height: 260, onZoom, stepMs: tl.step });
   // lines per video (calendar time)
   const x0 = A.zoom ? A.zoom[0] : tl.start, x1 = A.zoom ? A.zoom[1] : tl.end;
-  const series = tl.lines.map((l, i) => ({ id: l.id, name: l.title, points: l.points, color: PALETTE[i % PALETTE.length], hl: A.sel ? l.id === A.sel : false }));
-  lines(el.querySelector('#an-lines'), series.filter((s) => !A.hidden.has(s.id)), { height: 300, time: true, x0, x1, onZoom,
+  // Total views or views gained since the start of the range (every line starts at 0); log or linear scale
+  const lmode = localStorage.getItem('raio.an.lmode') || 'total', lscale = localStorage.getItem('raio.an.lscale') || 'log';
+  const startOf = (pts) => { const p = pts.find((q) => q[0] >= x0) || pts[pts.length - 1]; const b = [...pts].reverse().find((q) => q[0] <= x0); return b ? b[1] : p ? p[1] : 0; };
+  const series = tl.lines.map((l, i) => { const base = lmode === 'gained' && l.points.length ? startOf(l.points) : 0;
+    return { id: l.id, name: l.title, points: l.points.map(([t, v]) => [t, Math.max(0, v - base)]), color: PALETTE[i % PALETTE.length], hl: A.sel ? l.id === A.sel : false }; });
+  el.querySelectorAll('#an-lmode button').forEach((b) => { b.setAttribute('aria-pressed', b.dataset.m === lmode); b.onclick = () => { localStorage.setItem('raio.an.lmode', b.dataset.m); drawRange(); }; });
+  el.querySelectorAll('#an-lscale button').forEach((b) => { b.setAttribute('aria-pressed', b.dataset.s === lscale); b.onclick = () => { localStorage.setItem('raio.an.lscale', b.dataset.s); drawRange(); }; });
+  lines(el.querySelector('#an-lines'), series.filter((s) => !A.hidden.has(s.id)), { height: 300, time: true, x0, x1, onZoom, log: lscale === 'log',
     onPick: (s) => { A.sel = A.sel === s.id ? null : s.id; drawRange(); drawStatic(); } });
   el.querySelector('#an-legend').innerHTML = series.map((s) => `<label class="${A.hidden.has(s.id) ? 'off' : ''}" title="${esc(s.name)}"><input type="checkbox" data-sid="${s.id}" ${A.hidden.has(s.id) ? '' : 'checked'} hidden><span class="swatch" style="background:${s.color}"></span><span class="ellipsis">${esc(s.name)}</span></label>`).join('');
   el.querySelectorAll('#an-legend input').forEach((cb) => cb.onchange = () => { cb.checked ? A.hidden.delete(cb.dataset.sid) : A.hidden.add(cb.dataset.sid); drawRange(); });

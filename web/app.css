@@ -120,7 +120,7 @@ a.link:hover { text-decoration: underline; }
 @media (max-width: 1500px) { .md-6 { grid-column: span 6; } .md-12 { grid-column: span 12; } }
 @media (max-width: 1000px) { .grid > * { grid-column: span 12 !important; } }
 .panel { background: var(--surface); border-radius: var(--radius); padding: clamp(14px, 1.1vw, 22px); min-width: 0; }
-.panel-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
+.panel-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px 18px; flex-wrap: wrap; margin-bottom: 12px; }
 .panel-head a { color: var(--muted); font-size: var(--fs-small); }
 .panel-head a:hover { color: var(--text); }
 .empty { color: var(--muted); padding: 14px 0; }
@@ -275,7 +275,7 @@ tr.drop-below td { box-shadow: inset 0 -1px 0 var(--accent); }
 .vtabs a { color: var(--muted); padding: 4px 0; position: relative; }
 .vtabs a:hover, .vtabs a.on { color: var(--text); }
 .vtabs a.on::after { content: ""; position: absolute; left: 0; right: 0; bottom: -1px; height: 1px; background: var(--accent); }
-.stage { min-height: 0; display: grid; grid-template-rows: minmax(0, 1fr) auto; background: #0d0d10; }
+.stage { min-height: 0; display: grid; grid-template-rows: minmax(0, 1fr) auto auto; background: #0d0d10; }
 .player { position: relative; min-height: 0; overflow: hidden; }
 .player video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; background: #0d0d10; cursor: pointer; }
 .transport { display: flex; align-items: center; gap: 14px; padding: 10px 18px; border-top: 1px solid var(--border); background: var(--ground); flex-wrap: wrap; }
@@ -396,3 +396,28 @@ dialog::backdrop { background: rgba(0,0,0,.55); }
 .hb-bar i { display: block; height: 100%; background: var(--accent); border-radius: 4px; }
 .hb-p { min-width: 34px; text-align: right; }
 @media (max-width: 700px) { .vs-head { flex-direction: column; } }
+
+/* review: progress bar under the video */
+.pbar { position: relative; padding: 9px 18px 7px; background: var(--ground); border-top: 1px solid var(--border); cursor: pointer; touch-action: none; }
+.ptrack { position: relative; height: 6px; border-radius: 3px; background: rgba(255,255,255,.1); }
+.pbar:hover .ptrack { height: 8px; margin-top: -1px; }
+.pfill { position: absolute; left: 0; top: 0; bottom: 0; width: 0; border-radius: 3px; background: var(--accent); pointer-events: none; }
+.pknob { position: absolute; top: 50%; width: 13px; height: 13px; margin: -6.5px 0 0 -6.5px; border-radius: 50%; background: #fff; box-shadow: 0 0 0 2px rgba(0,0,0,.4); pointer-events: none; }
+.pmarks { position: absolute; inset: 0; }
+.pm { position: absolute; top: -5px; width: 4px; height: 16px; margin-left: -2px; border-radius: 2px; background: #8f9096; cursor: pointer; }
+.pm.must { background: var(--negative); } .pm.done { background: var(--positive); opacity: .55; }
+.pm.span { margin-left: 0; height: 4px; top: -7px; min-width: 4px; }
+.pm.sel { box-shadow: 0 0 0 2px #fff; }
+.phover { position: absolute; bottom: 100%; transform: translateX(-50%); margin-left: 18px; background: #1c1c1f; border: 1px solid var(--border); border-radius: 4px; padding: 2px 6px; font-size: 11.5px; pointer-events: none; white-space: nowrap; }
+.tc-total { color: var(--muted); font-weight: 400; font-size: 13px; }
+/* review: notes in folders */
+.nfold { border-bottom: 1px solid var(--border); }
+.nfold-head { display: flex; align-items: center; gap: 8px; width: 100%; padding: 10px 18px; background: none; border: 0; color: var(--text); cursor: pointer; font: inherit; font-size: var(--fs-small); text-align: left; position: sticky; top: 0; z-index: 1; background: var(--ground); }
+.nfold-head:hover { background: var(--hover); }
+.nfold-head svg { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 2; transition: transform .15s; transform: rotate(90deg); }
+.nfold.shut .nfold-head svg { transform: none; }
+.nfold-head .muted { margin-left: auto; }
+.note:not(.sel) .txt { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+/* review timeline: the playhead line across ticks, clips and notes (above the clips, never catching clicks) */
+.playhead { position: absolute; top: -16px; bottom: 0; width: 2px; margin-left: -1px; background: #fff; box-shadow: 0 0 0 1px rgba(0,0,0,.5); pointer-events: none; z-index: 4; }
+.playhead::before { content: ""; position: absolute; top: 0; left: -5px; border: 6px solid transparent; border-top: 7px solid #fff; border-bottom: 0; }

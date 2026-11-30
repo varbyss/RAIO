@@ -55,11 +55,12 @@ export async function renderReview(view, vid, setCrumbs) {
     </div>
     <div class="stage">
       <div class="player"><video id="vid" preload="auto" playsinline src="${v.media_url}"></video></div>
+      <div class="pbar" id="pbar" title="Click or drag to seek"><div class="ptrack"><div class="pfill"></div><div class="pmarks"></div><div class="pknob"></div></div><div class="phover num" hidden></div></div>
       <div class="transport">
         <button class="icon-btn" id="back" aria-label="Back one frame" title="Back one frame (,)"><svg viewBox="0 0 16 16"><path d="M3 3h2v10H3zM13 3v10L6 8z"/></svg></button>
         <button class="icon-btn" id="play" aria-label="Play" title="Play / pause (Space)"><svg viewBox="0 0 16 16"><path id="playicon" d="M4 2l10 6-10 6z"/></svg></button>
         <button class="icon-btn" id="fwd" aria-label="Forward one frame" title="Forward one frame (.)"><svg viewBox="0 0 16 16"><path d="M11 3h2v10h-2zM3 3v10l7-5z"/></svg></button>
-        <div><div class="tc num" id="tc">0:00.00</div><div class="tc-sub num" id="fr">frame 0</div></div>
+        <div><div class="tc num"><span id="tc">0:00.00</span><span class="tc-total"> / ${tc(v.duration || 0)}</span></div><div class="tc-sub num" id="fr">frame 0</div></div>
         <button class="speed" id="rate" title="Playback speed">1×</button>
         <button class="speed" id="loop" title="Loop the video" aria-pressed="false">Loop off</button>
         <span class="small warn-ink" id="proxy-note" ${v.proxy_ready ? 'hidden' : ''}>preparing smooth scrubbing…</span>
@@ -99,6 +100,7 @@ export async function renderReview(view, vid, setCrumbs) {
   S.el = el;
   S.video = el.querySelector('#vid');
   wirePlayer();
+  wirePbar();
   wireHead();
   wireComposer();
   drawStrip();
@@ -144,6 +146,37 @@ function updateClock(t) {
   const ph = S.el.querySelector('.playhead');
   const dur = S.v.duration || S.video.duration || 1;
   if (ph) ph.style.left = `${(t / dur) * 100}%`;
+  const pct = `${Math.max(0, Math.min(100, (t / dur) * 100))}%`;
+  if (!clockEls.fill) { clockEls.fill = S.el.querySelector('.pfill'); clockEls.knob = S.el.querySelector('.pknob'); }
+  if (clockEls.fill) { clockEls.fill.style.width = pct; clockEls.knob.style.left = pct; }
+}
+
+// the bar under the video: seek by click/drag, hover shows the time, a dot per note (click selects it)
+function wirePbar() {
+  const bar = S.el.querySelector('#pbar'), track = bar.querySelector('.ptrack'), hover = bar.querySelector('.phover');
+  const frac = (e) => { const r = track.getBoundingClientRect(); return Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)); };
+  const dur = () => S.v.duration || S.video.duration || 1;
+  const seek = (e) => seekFrame(Math.floor(frac(e) * totalFrames()));
+  bar.onpointerdown = (e) => {
+    if (e.target.closest('.pm')) return;
+    S.video.pause(); try { bar.setPointerCapture(e.pointerId); } catch { /* synthetic */ } seek(e);
+    bar.onpointermove = (ev) => { seek(ev); showHover(ev); };
+    bar.onpointerup = () => { bar.onpointermove = showHover; };
+  };
+  const showHover = (e) => { const f = frac(e); hover.hidden = false; hover.textContent = tc(f * dur()); hover.style.left = `${f * 100}%`; };
+  bar.onpointermove = showHover;
+  bar.onpointerleave = () => { hover.hidden = true; };
+}
+function drawPbarMarks() {
+  const box = S.el.querySelector('#pbar .pmarks');
+  if (!box) return;
+  const dur = S.v.duration || 1;
+  box.innerHTML = S.v.notes.map((n) => {
+    const cls = n.status !== 'open' ? 'done' : n.severity;
+    const w = n.t1 != null ? `;width:${((n.t1 - n.t0) / dur) * 100}%` : '';
+    return `<i class="pm ${cls} ${n.t1 != null ? 'span' : ''} ${n.id === S.sel ? 'sel' : ''}" data-note="${n.id}" style="left:${(n.t0 / dur) * 100}%${w}" title="${esc(`${tc(n.t0)} · ${n.tag} · ${n.text}`)}"></i>`;
+  }).join('');
+  box.querySelectorAll('.pm').forEach((m) => m.onpointerdown = (e) => { e.stopPropagation(); selectNote(+m.dataset.note, true); });
 }
 
 function wirePlayer() {
@@ -344,6 +377,7 @@ function drawStrip() {
     scrub.onpointerup = () => { scrub.onpointermove = null; };
   };
   wireNoteMarkers(box, dur);
+  drawPbarMarks();
   if (editing) wireClipEditing(box, scaleF);
   const st = box.querySelector('#ed-start'); if (st) st.onclick = toggleEdit;
   const cs = box.querySelector('#ed-cancel'); if (cs) cs.onclick = () => { S.edit = null; drawStrip(); };
@@ -497,7 +531,7 @@ function drawNotes() {
     box.innerHTML = proposalsHtml() + `<p class="empty" style="padding:18px">Press <span class="kbd">N</span> at the moment something is wrong. For a span, press <span class="kbd">I</span> at its start and <span class="kbd">N</span> at its end.</p>`;
     return;
   }
-  box.innerHTML = proposalsHtml() + S.v.notes.map((n) => {
+  const noteHtml = (n) => {
     const closed = n.status !== 'open';
     const sel = n.id === S.sel;
     return `<article class="note ${closed ? 'closed' : ''} ${sel ? 'sel' : ''}" data-id="${n.id}" tabindex="0">
@@ -513,7 +547,31 @@ function drawNotes() {
              <button class="btn small text" data-act="start" title="Move the start to the playhead">Start here</button><button class="btn small text" data-act="end" title="Make it a span that ends at the playhead">End here</button>
              <button class="btn small text" data-act="edit">Edit</button><button class="btn small text" data-act="delete">Delete</button>`}
       </div></article>`;
+  };
+  // folders: notes made on this version first, then the ones carried over from earlier versions, then the done ones
+  const open = S.v.notes.filter((n) => n.status === 'open');
+  const groups = [
+    ['new', `This version (v${S.v.n})`, open.filter((n) => !n.carried_from)],
+    ['carried', `Carried over from v${S.v.n - 1}`, open.filter((n) => n.carried_from)],
+    ['done', 'Done', S.v.notes.filter((n) => n.status !== 'open')],
+  ].filter(([, , list]) => list.length);
+  const folded = JSON.parse(localStorage.getItem('raio.review.folded') || '{"done":true}');
+  const selIn = (list) => list.some((n) => n.id === S.sel);
+  box.innerHTML = proposalsHtml() + groups.map(([key, label, list]) => {
+    const shut = folded[key] && !selIn(list);
+    const must = list.filter((n) => n.status === 'open' && n.severity === 'must').length;
+    return `<section class="nfold ${shut ? 'shut' : ''}" data-fold="${key}"><button class="nfold-head" type="button" aria-expanded="${!shut}">
+      <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 4l4 4-4 4"/></svg><b>${label}</b><span class="muted">${list.length}${must ? ` · ${must} must-fix` : ''}</span></button>
+      ${shut ? '' : list.map(noteHtml).join('')}</section>`;
   }).join('');
+  box.querySelectorAll('.nfold-head').forEach((h) => h.onclick = () => {
+    const key = h.parentElement.dataset.fold;
+    const f = JSON.parse(localStorage.getItem('raio.review.folded') || '{"done":true}');
+    f[key] = h.getAttribute('aria-expanded') === 'true';
+    localStorage.setItem('raio.review.folded', JSON.stringify(f));
+    drawNotes();
+  });
+  drawPbarMarks();
   box.querySelectorAll('.note').forEach((a) => {
     const id = +a.dataset.id;
     a.onclick = (e) => { if (e.target.closest('button, textarea')) return; selectNote(id, true); };
